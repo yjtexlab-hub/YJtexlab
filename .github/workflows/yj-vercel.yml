@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
-    if: github.repository == 'ss3172473-ctrl/YJtexlab' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1185121136' && (github.repository_owner_id == '232588424' || github.repository_owner_id == '361411310') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 26
     outputs:
