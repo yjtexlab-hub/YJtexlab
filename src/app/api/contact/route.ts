@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { google } from "googleapis";
 import { NextResponse } from "next/server";
 import { contactRowNumber, notifyContactRow } from "@/lib/contact-notification";
+import { scheduleConfirmedWebInquirySlack } from "@/lib/web-inquiry-slack";
 
 import { buildContactSheetRow, normalizeContactSubmission, type ContactSubmission } from "@/lib/contact";
 
@@ -104,6 +105,7 @@ export async function POST(request: Request) {
     }, { status: 503 });
   }
 
+  scheduleConfirmedWebInquirySlack(rowNumber, "website/contact");
   const notification = rowNumber === null ? "uncertain" : await notifyContactRow(rowNumber);
   if (notification !== "sent" && notification !== "already_sent") {
     console.warn("contact_notification_not_confirmed", { rowNumber, status: notification });

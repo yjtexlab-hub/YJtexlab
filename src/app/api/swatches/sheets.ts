@@ -4,6 +4,7 @@ import { type Catalog, type Pattern, type Roll } from "@/app/swatches/catalog";
 import { customerCode } from "@/app/swatches/customer-code";
 import { buildContactSheetRow } from "@/lib/contact";
 import { contactRowNumber, notifyContactRow } from "@/lib/contact-notification";
+import { scheduleConfirmedWebInquirySlack } from "@/lib/web-inquiry-slack";
 
 function sheetId(name: "SWATCHES_INVENTORY_SHEET_ID" | "SWATCHES_CRM_SHEET_ID") {
   const id = process.env[name]?.trim();
@@ -184,5 +185,6 @@ export async function recordInquiry(company: Company, message: string) {
     requestBody: { values: [values] },
   });
   const rowNumber = contactRowNumber(appended.data.updates?.updatedRange);
+  scheduleConfirmedWebInquirySlack(rowNumber, "website/swatches");
   return rowNumber === null ? "uncertain" : notifyContactRow(rowNumber);
 }
