@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
-    if: github.repository_id == '1185121136' && (github.repository_owner_id == '232588424' || github.repository_owner_id == '361411310') && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1185121136' && (github.repository_owner_id == '232588424' || github.repository_owner_id == '361411310') && github.event.repository.fork == false && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 26
     outputs:
@@ -157,7 +157,7 @@ jobs:
   record:
     name: Link verified Vercel release to the GitHub commit
     needs: deploy
-    if: needs.deploy.outputs.production_deployment_id != ''
+    if: github.repository_id == '1185121136' && (github.repository_owner_id == '232588424' || github.repository_owner_id == '361411310') && github.event.repository.fork == false && github.ref == 'refs/heads/main' && needs.deploy.outputs.production_deployment_id != ''
     permissions:
       deployments: write
     runs-on: ubuntu-24.04
