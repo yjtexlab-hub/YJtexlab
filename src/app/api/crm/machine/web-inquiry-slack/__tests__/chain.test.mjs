@@ -108,9 +108,10 @@ const create=(inputs=data)=>ordinary.POST(new Request('http://localhost/api/cont
 const request=(row,t=cfg.YJ_WEB_INQUIRY_SLACK_HOOK_TOKEN)=>new Request('http://localhost/api/fixture',{method:'POST',body:JSON.stringify({row}),headers:{Authorization:'Bearer '+t}});
 assert.equal((await create()).status,200);
 assert.equal(connection,false);assert.equal(legacy,1);assert.equal(scheduled.length,1);
+rows.get(12)[0]='46356.54491'; // Actual FORMATTED_VALUE production representation.
 await Promise.all([scheduled.shift()(),hook.POST(request(12))]);
 assert.equal(sent.length,1);
-assert.match(sent[0].blocks[0].text.text,/접수 시각 \(KST\): \d{4}-\d{2}-\d{2}/);
+assert.match(sent[0].blocks[0].text.text,/접수 시각 \(KST\): 2026-11-30 13:04:40/);
 assert.match(sent[0].blocks[0].text.text,/회신 이메일: secret-email@example\.invalid/);
 assert.equal(sent[0].blocks[1].text.text,'문의 내용\n'+data.message);
 const beforeReplay=detailReads.length;
@@ -121,7 +122,9 @@ const cartResp=await cart.POST(new Request('http://localhost/api/swatches/inquir
 assert.equal(cartResp.status,200);
 assert.equal((await cartResp.json()).sent,false);
 assert.equal(sent.length,1);assert.equal(legacy,2);
+rows.get(13)[0]=46356.54491; // Sheets can also return a JSON number.
 await scheduled.shift()();assert.equal(sent.length,2);
+assert.match(sent[1].blocks[0].text.text,/접수 시각 \(KST\): 2026-11-30 13:04:40/);
 assert.equal(sent[1].text,'스와치 롤 구매 문의');
 assert.match(sent[1].blocks[1].text.text,/Fixture · Fixture · demo \| one-roll \| 40y × ₩10\/y \| ₩400/);
 assert.match(sent[1].blocks[1].text.text,/선택 1롤 · 원단 합계 ₩400 \(배송비 별도\)/);
@@ -129,10 +132,12 @@ assert.equal((await hook.POST(request(12,'wrong-secret'))).status,401);
 assert.equal((await (await hook.POST(request(11))).json()).status,'ignored');
 assert.equal((await hook.POST(request(50))).status,503);
 assert.equal((await create()).status,200);
+rows.get(14)[0]='2026-11-30 13:04:40';
 failEnqueue=true;
 await scheduled.shift()();assert.equal(sent.length,2);
 failEnqueue=false; assert.equal((await (await hook.POST(request(14))).json()).status,'done');
 assert.equal(sent.length,3);
+assert.match(sent[2].blocks[0].text.text,/접수 시각 \(KST\): 2026-11-30 13:04:40/);
 assert.equal((await create()).status,200);
 const beforeDenied=detailReads.length;
 priv=false;await scheduled.shift()();assert.equal(sent.length,3);
@@ -158,10 +163,12 @@ assert.equal((await (await hook.POST(request(16))).json()).status,'existing');
 assert.equal(sent.length,4);assert.equal(detailReads.length,beforeOld);
 // Corrupt email and oversized original are handled explicitly without dropping the receipt.
 assert.equal((await create()).status,200);
+rows.get(17)[0]='12345.5'; // Not a valid operational date: do not reinterpret.
 rows.get(17)[2]='invalid email';
 rows.get(17)[4]='x'.repeat(2689)+'😀'+'y'.repeat(6000);
 await scheduled.shift()();
 assert.equal(sent.length,5);
+assert.match(sent[4].blocks[0].text.text,/접수 시각 \(KST\): 12345\.5/);
 assert.match(sent[4].blocks[0].text.text,/접수 시트에서 확인/);
 assert.equal(sent[4].blocks[0].text.text.includes('invalid email'),false);
 assert(sent[4].blocks[2].text.text.startsWith('😀'));

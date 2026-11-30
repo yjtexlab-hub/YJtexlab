@@ -63,6 +63,17 @@ function safeText(value: unknown, limit: number) {
   }).join("").replace(/\s+/g, " ").trim();
   return Array.from(plain).slice(0, limit).join("");
 }
+function sheetTimeForSlack(value: unknown): string {
+  const text = safeText(value, 40);
+  const serial = typeof value === "number" ? value : /^[0-9]{5}(?:\.[0-9]+)?$/.test(text) ? Number(text) : NaN;
+  // Sheets serial timestamps are local wall time, not UTC instants. Use
+  // UTC date arithmetic purely to render their stored KST calendar fields.
+  // Limit conversion to the operational date window; preserve formatted text.
+  if (!Number.isFinite(serial) || serial < 36526 || serial >= 73051) return text;
+  const epoch = Date.UTC(1899, 11, 30);
+  const date = new Date(epoch + Math.round(serial * 86400) * 1000);
+  return date.toISOString().slice(0, 19).replace("T", " ");
+}
 class BridgeFailure extends Error {}
 function check(value: unknown): asserts value {
   if (!value) throw new BridgeFailure("internal_inquiry_slack");
@@ -92,7 +103,7 @@ async function readConfirmedRow(cfg: Config, row: number): Promise<Row | null> {
   const src = sourceOf(values?.[2]?.values?.[0]?.[0]);
   const company = safeText(content?.[1], TEXT_LIMIT[0]);
   const subject = safeText(values?.[1]?.values?.[0]?.[0], TEXT_LIMIT[1]);
-  if (!src || !safeText(content?.[0], 40) || !company || !subject) return null;
+  if (!src || !sheetTimeForSlack(content?.[0]) || !company || !subject) return null;
   return { source: src, company, subject };
 }
 
@@ -110,7 +121,7 @@ async function readAuthorizedDetails(cfg: Config, row: number, expected: Row): P
   // The detail fetch must still describe the same row and fingerprint.
   check(source === expected.source && safeText(company, TEXT_LIMIT[0]) === expected.company
     && safeText(subject, TEXT_LIMIT[1]) === expected.subject);
-  const timeText = safeText(time, 40);
+  const timeText = sheetTimeForSlack(time);
   check(timeText && typeof body === "string" && body.trim());
   const address = typeof reply === "string" ? reply.trim() : "";
   return {
