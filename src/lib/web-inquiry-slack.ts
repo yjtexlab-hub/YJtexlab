@@ -68,7 +68,7 @@ function check(value: unknown): asserts value {
   if (!value) throw new BridgeFailure("internal_inquiry_slack");
 }
 
-async function readConfirmedRow(cfg: Config, row: number): Promise<Row | null> {
+async function readOnlySheets() {
   const credentials = process.env.GOOGLE_SERVICE_ACCOUNT_JSON ||
     (process.env.GOOGLE_SERVICE_ACCOUNT_KEY_PATH ? await readFile(process.env.GOOGLE_SERVICE_ACCOUNT_KEY_PATH, "utf8") : null);
   check(credentials);
@@ -76,10 +76,14 @@ async function readConfirmedRow(cfg: Config, row: number): Promise<Row | null> {
     credentials: JSON.parse(credentials),
     scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"],
   });
-  const client = google.sheets({ version: "v4", auth });
+  return google.sheets({ version: "v4", auth });
+}
+
+async function readConfirmedRow(cfg: Config, row: number): Promise<Row | null> {
+  const client = await readOnlySheets();
   const out = await client.spreadsheets.values.batchGet({
     spreadsheetId: cfg.sheet,
-    // Never retrieve email (C) or original body (E).
+    // Only read the old fingerprint projection here, before Slack verification.
     ranges: [`'${cfg.tab}'!A${row}:B${row}`, `'${cfg.tab}'!D${row}`, `'${cfg.tab}'!F${row}`],
     valueRenderOption: "FORMATTED_VALUE",
   }, { timeout: 5_000, retry: false });
@@ -90,6 +94,53 @@ async function readConfirmedRow(cfg: Config, row: number): Promise<Row | null> {
   const subject = safeText(values?.[1]?.values?.[0]?.[0], TEXT_LIMIT[1]);
   if (!src || !safeText(content?.[0], 40) || !company || !subject) return null;
   return { source: src, company, subject };
+}
+
+type Details = { time: string; reply: string; body: string };
+async function readAuthorizedDetails(cfg: Config, row: number, expected: Row): Promise<Details> {
+  const client = await readOnlySheets();
+  const out = await client.spreadsheets.values.get({
+    spreadsheetId: cfg.sheet,
+    range: `'${cfg.tab}'!A${row}:F${row}`,
+    valueRenderOption: "FORMATTED_VALUE",
+  }, { timeout: 5_000, retry: false });
+  const current = out.data.values?.[0];
+  check(current);
+  const [time, company, reply, subject, body, source] = current;
+  // The detail fetch must still describe the same row and fingerprint.
+  check(source === expected.source && safeText(company, TEXT_LIMIT[0]) === expected.company
+    && safeText(subject, TEXT_LIMIT[1]) === expected.subject);
+  const timeText = safeText(time, 40);
+  check(timeText && typeof body === "string" && body.trim());
+  const address = typeof reply === "string" ? reply.trim() : "";
+  return {
+    time: timeText,
+    reply: address.length <= 254 && /^[^\s@<>\x00-\x1f\x7f]+@[^\s@<>\x00-\x1f\x7f]+\.[^\s@<>\x00-\x1f\x7f]+$/.test(address)
+      ? address : "회신 주소는 접수 시트에서 확인해 주세요.",
+    // Plain text preserves inquiries and line items, never parses customer Slack syntax.
+    body: body.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " "),
+  };
+}
+
+function bodyBlocks(body: string) {
+  // Slack section limit 3,000 characters; use <= 2,700 UTF-16 units per
+  // block (including labels), up to three blocks. Avoid splitting surrogates.
+  const chunks: string[] = [];
+  let offset = 0;
+  while (offset < body.length && chunks.length < 3) {
+    let end = Math.min(body.length, offset + 2690);
+    const next = body.charCodeAt(end);
+    if (next >= 0xdc00 && next <= 0xdfff) end -= 1;
+    chunks.push(body.slice(offset, end));
+    offset = end;
+  }
+  return {
+    truncated: offset < body.length,
+    blocks: chunks.map((chunk, index) => ({
+      type: "section",
+      text: { type: "plain_text", text: index === 0 ? `문의 내용\n${chunk}` : chunk },
+    })),
+  };
 }
 
 async function slack(cfg: Config, method: "auth.test" | "conversations.info" | "conversations.members" | "chat.postMessage",
@@ -131,6 +182,8 @@ async function deliver(cfg: Config, row: number, data: Row): Promise<Status> {
   if (enqueued.state === "sent") return "existing";
   if (enqueued.state !== "queued") return "held";
   await verifySlack(cfg);
+  const details = await readAuthorizedDetails(cfg, row, data);
+  const body = bodyBlocks(details.body);
   const claim = randomUUID();
   const receipt = await rpc<Receipt>("yj_web_inquiry_slack_claim", { ...base, p_claim: claim });
   if (receipt.state !== "claimed") return receipt.state === "sent" ? "existing" : "held";
@@ -142,8 +195,10 @@ async function deliver(cfg: Config, row: number, data: Row): Promise<Status> {
     const result = await slack(cfg, "chat.postMessage", {
       channel: cfg.binding.channel, client_msg_id: claim, text: title, parse: "none", unfurl_links: false, unfurl_media: false,
       blocks: [
-        { type: "section", text: { type: "plain_text", text: `${title}\n업체: ${data.company}\n제목: ${data.subject}\n접수 행: ${row}` } },
-        { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "접수 행 보기" }, url: sheetLink }] },
+        { type: "section", text: { type: "plain_text", text: `${title}\n접수 시각 (KST): ${details.time}\n업체 / 이름: ${data.company}\n회신 이메일: ${details.reply}\n제목: ${data.subject}\n접수 행: ${row}` } },
+        ...body.blocks,
+        ...(body.truncated ? [{ type: "section", text: { type: "plain_text", text: "본문이 길어 일부만 표시합니다. 전체 내용은 ‘원문 더 보기’에서 확인하세요." } }] : []),
+        { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: body.truncated ? "원문 더 보기" : "접수 행 보기" }, url: sheetLink }] },
       ],
     });
     check(result.channel === cfg.binding.channel && result.message?.bot_id === cfg.binding.botId &&

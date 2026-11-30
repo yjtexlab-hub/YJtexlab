@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash,randomUUID} from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -36,10 +37,17 @@ const cfg={YJ_WEB_INQUIRY_SLACK_BINDING:JSON.stringify(binding),VERCEL_ENV:'prod
  CONTACT_EMAIL_WEBHOOK_URL:'stub',CONTACT_EMAIL_WEBHOOK_SECRET:'stub' };
 const header=['Received At (KST)','Company / Name','Reply-to Email','Subject','Message','Source'];
 const rows=new Map();
-const scheduled=[]; const sent=[]; let legacy=0; let appendN=11;
+const scheduled=[]; const sent=[]; const detailReads=[]; const logs=[]; let slackVerified=false, editSource=false, extraMember=false; let legacy=0; let appendN=11;
 const next={after:fn=>scheduled.push(fn),NextResponse:{json:Response.json}};
 const fixtureGoogle={auth:{GoogleAuth:class{}},sheets:()=>({spreadsheets:{values:{
- get:async()=>({data:{values:[header]}}),
+ get:async q=>{
+   assert.equal(q.spreadsheetId,'synthetic_sheet_never_open');
+   if(q.range.endsWith('!A1:F1')) return {data:{values:[header]}};
+   assert(slackVerified && priv && !extraMember);
+   const k=Number(q.range.match(/!A(\d+):F\1$/)[1]); const r=rows.get(k);
+   detailReads.push(k);
+   return {data:{values:r?[editSource?[...r.slice(0,5),'website/swatches']:r]:[]}};
+ },
  append:async query=>{
    assert.equal(query.spreadsheetId,'synthetic_sheet_never_open');
    const row=++appendN;
@@ -58,11 +66,17 @@ const mockSlack=async(url,args)=>{
  connection=true;
  if (u.pathname.endsWith('/auth.test')) return Response.json({ok:true,team_id:'T0000000001',user_id:'U0000000004',bot_id:'B0000000005'});
  if (u.pathname.endsWith('/conversations.info')) return Response.json({ok:true,channel:{id:'C0000000002',is_private:priv,is_shared:false,is_org_shared:false,is_ext_shared:false,is_archived:false}});
- if (u.pathname.endsWith('/conversations.members')) return Response.json({ok:true,members:['U0000000003','U0000000004']});
+ if (u.pathname.endsWith('/conversations.members')) {
+   slackVerified = priv && !extraMember;
+   return Response.json({ok:true,members:['U0000000003','U0000000004', ...(extraMember?['U0000000006']:[])]});
+ }
  if (u.pathname.endsWith('/chat.postMessage')) {
-   const p=JSON.parse(args.body); const serialized=JSON.stringify(p);
-   assert.equal(p.channel,'C0000000002'); assert(p.client_msg_id); assert(!serialized.includes('secret-email@example.invalid')); assert(!serialized.includes('PRIVATE_FIXTURE_BODY'));
-   assert.equal(p.blocks[0].text.type,'plain_text');
+   const p=JSON.parse(args.body);
+   assert.equal(p.channel,'C0000000002'); assert(p.client_msg_id);
+   assert(!JSON.stringify(p).includes(cfg.YJ_WEB_INQUIRY_SLACK_BOT_TOKEN));
+   assert(!JSON.stringify(p).includes(cfg.YJ_WEB_INQUIRY_SLACK_HOOK_TOKEN));
+   assert(p.blocks.filter(b=>b.type==='section').every(b=>b.text.type==='plain_text'&&b.text.text.length<=2700));
+   assert.equal(p.unfurl_links,false); assert.equal(p.unfurl_media,false);
    sent.push(p);
    if (postFails) throw Error('transport timed out after provider accepted');
    return Response.json({ok:true,channel:'C0000000002',message:{bot_id:'B0000000005'},ts:'1234567890.123456'});
@@ -73,7 +87,7 @@ function load(path,libs={}){
  const exports={};const normalized=readFileSync(new URL(path,root),'utf8');
  const out=ts.transpileModule(normalized,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  vm.runInNewContext(out,{exports,require:n=>Object.hasOwn(libs,n)?libs[n]:require(n),process:{env:cfg},Buffer,URL,Request,Response,AbortSignal,
-   fetch:mockSlack,console:{warn(){},error(){}}});
+   fetch:mockSlack,console:{warn(...args){logs.push(args)},error(...args){logs.push(args)}}});
  return exports;
 }
 const bridge=load('src/lib/web-inquiry-slack.ts',{'server-only':{},googleapis:{google:fixtureGoogle},'next/server':next,'./crm/client':{rpc,supabaseEnabled:()=>true}});
@@ -89,13 +103,19 @@ const cart=load('src/app/api/swatches/inquiry/route.ts',{'@/app/swatches/catalog
  '../sheets':{recordInquiry:swatch.recordInquiry,readCatalog:async()=>({patterns:[{name:'Fixture',
   variants:[{sku:'demo',color:'Fixture',price:10,rolls:[{id:'one-roll',yards:40}]}]}]})}});
 const hook=load('src/app/api/crm/machine/web-inquiry-slack/route.ts',map);
-const data={companyName:'Synthetic fixture',replyTo:'secret-email@example.invalid',subject:'Testing saved inquiry',message:'PRIVATE_FIXTURE_BODY'};
-const create=()=>ordinary.POST(new Request('http://localhost/api/contact',{method:'POST',body:JSON.stringify(data)}));
+const data={companyName:'Synthetic fixture',replyTo:'secret-email@example.invalid',subject:'Testing saved inquiry',message:'PRIVATE_FIXTURE_BODY\nsecond line <!channel> <@U0000000006> https://example.invalid/'};
+const create=(inputs=data)=>ordinary.POST(new Request('http://localhost/api/contact',{method:'POST',body:JSON.stringify(inputs)}));
 const request=(row,t=cfg.YJ_WEB_INQUIRY_SLACK_HOOK_TOKEN)=>new Request('http://localhost/api/fixture',{method:'POST',body:JSON.stringify({row}),headers:{Authorization:'Bearer '+t}});
 assert.equal((await create()).status,200);
 assert.equal(connection,false);assert.equal(legacy,1);assert.equal(scheduled.length,1);
 await Promise.all([scheduled.shift()(),hook.POST(request(12))]);
-assert.equal(sent.length,1);assert.equal((await (await hook.POST(request(12))).json()).status,'existing');
+assert.equal(sent.length,1);
+assert.match(sent[0].blocks[0].text.text,/접수 시각 \(KST\): \d{4}-\d{2}-\d{2}/);
+assert.match(sent[0].blocks[0].text.text,/회신 이메일: secret-email@example\.invalid/);
+assert.equal(sent[0].blocks[1].text.text,'문의 내용\n'+data.message);
+const beforeReplay=detailReads.length;
+assert.equal((await (await hook.POST(request(12))).json()).status,'existing');
+assert.equal(detailReads.length,beforeReplay);
 const cartResp=await cart.POST(new Request('http://localhost/api/swatches/inquiry',{method:'POST',
  body:JSON.stringify({items:[{id:'one-roll'}]})}));
 assert.equal(cartResp.status,200);
@@ -103,6 +123,8 @@ assert.equal((await cartResp.json()).sent,false);
 assert.equal(sent.length,1);assert.equal(legacy,2);
 await scheduled.shift()();assert.equal(sent.length,2);
 assert.equal(sent[1].text,'스와치 롤 구매 문의');
+assert.match(sent[1].blocks[1].text.text,/Fixture · Fixture · demo \| one-roll \| 40y × ₩10\/y \| ₩400/);
+assert.match(sent[1].blocks[1].text.text,/선택 1롤 · 원단 합계 ₩400 \(배송비 별도\)/);
 assert.equal((await hook.POST(request(12,'wrong-secret'))).status,401);
 assert.equal((await (await hook.POST(request(11))).json()).status,'ignored');
 assert.equal((await hook.POST(request(50))).status,503);
@@ -112,12 +134,45 @@ await scheduled.shift()();assert.equal(sent.length,2);
 failEnqueue=false; assert.equal((await (await hook.POST(request(14))).json()).status,'done');
 assert.equal(sent.length,3);
 assert.equal((await create()).status,200);
+const beforeDenied=detailReads.length;
 priv=false;await scheduled.shift()();assert.equal(sent.length,3);
+assert.equal(detailReads.length,beforeDenied);
+priv=true;extraMember=true;assert.equal((await hook.POST(request(15))).status,503);
+assert.equal(detailReads.length,beforeDenied);
+extraMember=false;editSource=true;assert.equal((await hook.POST(request(15))).status,503);
+assert.equal(sent.length,3);editSource=false;
 priv=true;postFails=true;assert.equal((await hook.POST(request(15))).status,409);
 postFails=false;assert.equal((await hook.POST(request(15))).status,409);
 assert.equal(sent.length,4);
-cfg.VERCEL_ENV='preview';await create();assert.equal(scheduled.length,0);assert.equal((await hook.POST(request(16))).status,404);
+// Replay a receipt written with the exact old fingerprint, not just this implementation.
+assert.equal((await create()).status,200);
+const sha=(s)=>createHash('sha256').update(JSON.stringify(s)).digest('hex');
+const previous={p_key:sha(['synthetic_sheet_never_open','Fixture',16]),p_fingerprint:sha(['website/contact',data.companyName,data.subject])};
+await rpc('yj_web_inquiry_slack_enqueue',{...previous,p_row:16,p_source:'website/contact'});
+const oldClaim=randomUUID();
+await rpc('yj_web_inquiry_slack_claim',{...previous,p_claim:oldClaim});
+await rpc('yj_web_inquiry_slack_finish',{...previous,p_claim:oldClaim,p_slack_ts:'1234567891.123456'});
+const beforeOld=detailReads.length;
+await scheduled.shift()();
+assert.equal((await (await hook.POST(request(16))).json()).status,'existing');
+assert.equal(sent.length,4);assert.equal(detailReads.length,beforeOld);
+// Corrupt email and oversized original are handled explicitly without dropping the receipt.
+assert.equal((await create()).status,200);
+rows.get(17)[2]='invalid email';
+rows.get(17)[4]='x'.repeat(2689)+'😀'+'y'.repeat(6000);
+await scheduled.shift()();
+assert.equal(sent.length,5);
+assert.match(sent[4].blocks[0].text.text,/접수 시트에서 확인/);
+assert.equal(sent[4].blocks[0].text.text.includes('invalid email'),false);
+assert(sent[4].blocks[2].text.text.startsWith('😀'));
+assert.equal(sent[4].blocks.at(-1).elements[0].text.text,'원문 더 보기');
+assert.match(sent[4].blocks.at(-1).elements[0].url,/#gid=0&range=A17:F17$/);
+cfg.VERCEL_ENV='preview';await create();assert.equal(scheduled.length,0);assert.equal((await hook.POST(request(18))).status,404);
 const out=(await db.query('select source_row,state from public.yj_web_inquiry_slack_receipts order by source_row')).rows;
-assert.deepEqual(out.map(x=>[x.source_row,x.state]),[[12,'sent'],[13,'sent'],[14,'sent'],[15,'uncertain']]);
+assert.deepEqual(out.map(x=>[x.source_row,x.state]),[[12,'sent'],[13,'sent'],[14,'sent'],[15,'uncertain'],[16,'sent'],[17,'sent']]);
+assert(!JSON.stringify(logs).includes(cfg.YJ_WEB_INQUIRY_SLACK_BOT_TOKEN));
+assert(!JSON.stringify(logs).includes(cfg.YJ_WEB_INQUIRY_SLACK_HOOK_TOKEN));
+assert(!JSON.stringify(logs).includes('secret-email@example.invalid'));
+assert(!JSON.stringify(logs).includes('PRIVATE_FIXTURE_BODY'));
 await db.close();
 console.log('PASS: canonical contact + swatches, authoritative Sheet projection, real isolated Postgres ledger, simultaneous event/fallback dedup, route auth, privacy, cutover baseline, missing row, queue retry, and uncertain provider receipt; zero external calls.');
