@@ -8,18 +8,28 @@ import { rpc, supabaseEnabled } from "./crm/client";
 
 type Source = "website/contact" | "website/swatches";
 type Row = { source: Source; company: string; subject: string };
-type Config = { sheet: string; tab: string; afterRow: number; botToken: string; hookToken: string };
+type Binding = { channel: string; team: string; owner: string; botUser: string; botId: string };
+type Config = { sheet: string; tab: string; afterRow: number; botToken: string; hookToken: string; binding: Binding };
 type Status = "done" | "existing" | "held" | "retry_needed" | "ignored";
 
-const CHANNEL = "C0CMQ7WNK9B";
-const TEAM = "T0C99EN4JHM";
-const OWNER = "U0CAK75RSAC";
-const BOT_USER = "U0CLYDX0QTX";
-const BOT_ID = "B0CMY414HPS";
 const LABELS = { "website/contact": "웹사이트 협업 문의", "website/swatches": "스와치 롤 구매 문의" } as const;
 const TEXT_LIMIT = [120, 160] as const;
 const positive = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 2 && Number(value) <= 10000000;
 const sourceOf = (value: unknown): Source | null => value === "website/contact" || value === "website/swatches" ? value : null;
+
+function slackBinding(raw: string | undefined): Binding | null {
+  if (!raw || raw.length > 512) return null;
+  try {
+    const value = JSON.parse(raw);
+    const shape = (v: unknown, r: RegExp) => typeof v === "string" && r.test(v);
+    if (!value || !shape(value.channel, /^[CG][A-Z0-9]{8,20}$/) ||
+        !shape(value.team, /^T[A-Z0-9]{8,20}$/) || !shape(value.owner, /^[UW][A-Z0-9]{8,20}$/) ||
+        !shape(value.botUser, /^[UW][A-Z0-9]{8,20}$/) || !shape(value.botId, /^B[A-Z0-9]{8,20}$/) ||
+        value.owner === value.botUser) return null;
+    const { channel, team, owner, botUser, botId } = value;
+    return { channel, team, owner, botUser, botId };
+  } catch { return null; }
+}
 
 function config(): Config | null {
   // Route and producer remain inert in Preview and until ONE authoritative
@@ -30,14 +40,15 @@ function config(): Config | null {
   const tab = process.env.GOOGLE_CONTACT_SHEET_NAME || "Inquiries";
   const afterRow = Number(process.env.YJ_WEB_INQUIRY_SLACK_AFTER_ROW);
   const botToken = process.env.YJ_WEB_INQUIRY_SLACK_BOT_TOKEN;
+  const binding = slackBinding(process.env.YJ_WEB_INQUIRY_SLACK_BINDING);
   const hookToken = process.env.YJ_WEB_INQUIRY_SLACK_HOOK_TOKEN;
   if (!sheet || !/^[A-Za-z0-9_-]{10,128}$/.test(sheet) || sheet !== process.env.YJ_WEB_INQUIRY_SLACK_SHEET_ID ||
       tab !== process.env.YJ_WEB_INQUIRY_SLACK_SHEET_TAB || !/^[A-Za-z0-9가-힣 _.-]{1,100}$/.test(tab) ||
       !/^[1-9][0-9]{0,7}$/.test(process.env.YJ_WEB_INQUIRY_SLACK_AFTER_ROW || "") ||
       !Number.isSafeInteger(afterRow) || afterRow < 1 || afterRow >= 10000000 ||
-      !botToken || !/^xoxb-[A-Za-z0-9-]{20,250}$/.test(botToken) ||
+      !binding || !botToken || !/^xoxb-[A-Za-z0-9-]{20,250}$/.test(botToken) ||
       !hookToken || !/^[A-Za-z0-9_-]{32,128}$/.test(hookToken)) return null;
-  return { sheet, tab, afterRow, botToken, hookToken };
+  return { sheet, tab, afterRow, botToken, hookToken, binding };
 }
 
 function digest(value: string) {
@@ -83,7 +94,7 @@ async function readConfirmedRow(cfg: Config, row: number): Promise<Row | null> {
 
 async function slack(cfg: Config, method: "auth.test" | "conversations.info" | "conversations.members" | "chat.postMessage",
   body?: object) {
-  const query = method.startsWith("conversations.") ? `?channel=${CHANNEL}&limit=25` : "";
+  const query = method.startsWith("conversations.") ? `?channel=${cfg.binding.channel}&limit=25` : "";
   const response = await fetch(`https://slack.com/api/${method}${query}`, {
     method: body ? "POST" : "GET",
     headers: { Authorization: `Bearer ${cfg.botToken}`, "Content-Type": "application/json" },
@@ -102,11 +113,11 @@ async function verifySlack(cfg: Config) {
   // arbitrary destinations, Slack Connect or new memberships by default.
   const [a, i, m] = await Promise.all([slack(cfg, "auth.test"), slack(cfg, "conversations.info"), slack(cfg, "conversations.members")]);
   const c = i.channel;
-  check(a.team_id === TEAM && a.user_id === BOT_USER && a.bot_id === BOT_ID);
-  check(c?.id === CHANNEL && c.is_private === true && c.is_shared === false &&
+  check(a.team_id === cfg.binding.team && a.user_id === cfg.binding.botUser && a.bot_id === cfg.binding.botId);
+  check(c?.id === cfg.binding.channel && c.is_private === true && c.is_shared === false &&
     c.is_org_shared === false && c.is_ext_shared === false && c.is_archived === false);
-  check(Array.isArray(m.members) && m.members.length === 2 && m.members.includes(OWNER) &&
-    m.members.includes(BOT_USER) && !m.response_metadata?.next_cursor);
+  check(Array.isArray(m.members) && m.members.length === 2 && m.members.includes(cfg.binding.owner) &&
+    m.members.includes(cfg.binding.botUser) && !m.response_metadata?.next_cursor);
 }
 type Receipt = { state: "queued" | "claimed" | "sent" | "sending" | "uncertain" | "missing" | "conflict" };
 
@@ -129,13 +140,13 @@ async function deliver(cfg: Config, row: number, data: Row): Promise<Status> {
     const title = LABELS[data.source];
     const sheetLink = `https://docs.google.com/spreadsheets/d/${cfg.sheet}/edit#gid=0&range=A${row}:F${row}`;
     const result = await slack(cfg, "chat.postMessage", {
-      channel: CHANNEL, client_msg_id: claim, text: title, parse: "none", unfurl_links: false, unfurl_media: false,
+      channel: cfg.binding.channel, client_msg_id: claim, text: title, parse: "none", unfurl_links: false, unfurl_media: false,
       blocks: [
         { type: "section", text: { type: "plain_text", text: `${title}\n업체: ${data.company}\n제목: ${data.subject}\n접수 행: ${row}` } },
         { type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: "접수 행 보기" }, url: sheetLink }] },
       ],
     });
-    check(result.channel === CHANNEL && result.message?.bot_id === BOT_ID &&
+    check(result.channel === cfg.binding.channel && result.message?.bot_id === cfg.binding.botId &&
       typeof result.ts === "string" && /^\d{8,14}\.\d{6}$/.test(result.ts));
     const done = await rpc<Receipt>("yj_web_inquiry_slack_finish", { ...base, p_claim: claim, p_slack_ts: result.ts });
     return done.state === "sent" ? "done" : "held";

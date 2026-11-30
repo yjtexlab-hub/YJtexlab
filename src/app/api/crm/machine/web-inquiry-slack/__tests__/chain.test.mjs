@@ -27,7 +27,8 @@ const rpc=async (name,p) => {
  if (failEnqueue && name.endsWith('enqueue')) throw Error('provider queue unavailable');
  return (await db.query(`select public.${name}(${params.map((_,i)=>'$'+(i+1)).join(',')}) v`,params)).rows[0].v;
 };
-const cfg={VERCEL_ENV:'production',YJ_WEB_INQUIRY_SLACK_MODE:'shared-ledger-v1',
+const binding={channel:'C0000000002',team:'T0000000001',owner:'U0000000003',botUser:'U0000000004',botId:'B0000000005'};
+const cfg={YJ_WEB_INQUIRY_SLACK_BINDING:JSON.stringify(binding),VERCEL_ENV:'production',YJ_WEB_INQUIRY_SLACK_MODE:'shared-ledger-v1',
  GOOGLE_CONTACT_SPREADSHEET_ID:'synthetic_sheet_never_open',YJ_WEB_INQUIRY_SLACK_SHEET_ID:'synthetic_sheet_never_open',
  GOOGLE_CONTACT_SHEET_NAME:'Fixture',YJ_WEB_INQUIRY_SLACK_SHEET_TAB:'Fixture',YJ_WEB_INQUIRY_SLACK_AFTER_ROW:'11',
  YJ_WEB_INQUIRY_SLACK_HOOK_TOKEN:'synthetic-hook-token-abcdefghijklmnopqrstuvwxyz',
@@ -55,16 +56,16 @@ const fixtureGoogle={auth:{GoogleAuth:class{}},sheets:()=>({spreadsheets:{values
 const mockSlack=async(url,args)=>{
  const u=new URL(url); assert.equal(u.origin,'https://slack.com'); assert.equal(args.redirect,'error');
  connection=true;
- if (u.pathname.endsWith('/auth.test')) return Response.json({ok:true,team_id:'T0C99EN4JHM',user_id:'U0CLYDX0QTX',bot_id:'B0CMY414HPS'});
- if (u.pathname.endsWith('/conversations.info')) return Response.json({ok:true,channel:{id:'C0CMQ7WNK9B',is_private:priv,is_shared:false,is_org_shared:false,is_ext_shared:false,is_archived:false}});
- if (u.pathname.endsWith('/conversations.members')) return Response.json({ok:true,members:['U0CAK75RSAC','U0CLYDX0QTX']});
+ if (u.pathname.endsWith('/auth.test')) return Response.json({ok:true,team_id:'T0000000001',user_id:'U0000000004',bot_id:'B0000000005'});
+ if (u.pathname.endsWith('/conversations.info')) return Response.json({ok:true,channel:{id:'C0000000002',is_private:priv,is_shared:false,is_org_shared:false,is_ext_shared:false,is_archived:false}});
+ if (u.pathname.endsWith('/conversations.members')) return Response.json({ok:true,members:['U0000000003','U0000000004']});
  if (u.pathname.endsWith('/chat.postMessage')) {
    const p=JSON.parse(args.body); const serialized=JSON.stringify(p);
-   assert.equal(p.channel,'C0CMQ7WNK9B'); assert(p.client_msg_id); assert(!serialized.includes('secret-email@example.invalid')); assert(!serialized.includes('PRIVATE_FIXTURE_BODY'));
+   assert.equal(p.channel,'C0000000002'); assert(p.client_msg_id); assert(!serialized.includes('secret-email@example.invalid')); assert(!serialized.includes('PRIVATE_FIXTURE_BODY'));
    assert.equal(p.blocks[0].text.type,'plain_text');
    sent.push(p);
    if (postFails) throw Error('transport timed out after provider accepted');
-   return Response.json({ok:true,channel:'C0CMQ7WNK9B',message:{bot_id:'B0CMY414HPS'},ts:'1234567890.123456'});
+   return Response.json({ok:true,channel:'C0000000002',message:{bot_id:'B0000000005'},ts:'1234567890.123456'});
  }
  throw Error('all other network traffic prohibited');
 };
