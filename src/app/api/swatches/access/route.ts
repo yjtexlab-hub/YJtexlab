@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { customerWelcomeName } from "@/app/swatches/welcome-name";
 import { customerCode } from "@/app/swatches/customer-code";
+import { readCatalogData, projectCatalog } from "../catalog/data";
 import { leadStream } from "../first-row/lead";
 import { rowImages } from "../first-row/plan";
 import { logAccess, readCompanies } from "../sheets";
@@ -30,19 +31,34 @@ export async function POST(request: NextRequest) {
       : (await readCompanies()).filter((company) => equal(company.code, code));
     if (matches.length !== 1) return json({ error: "메일로 받은 고객 코드를 확인해 주세요." }, 401);
     const token = crmFingerprint ? createFingerprintSession(crmFingerprint) : createSession(code);
-    await logAccess(matches[0], campaign);
+    const company = matches[0];
+    // A catalog sent in this response belongs to the document that submitted the
+    // code. The authenticated GET still checks its cookie, visit key and live CRM row.
+    const withCatalog = request.headers.get("X-Swatches-Initial-Catalog") === "1";
+    const [, catalog] = await Promise.all([
+      logAccess(company, campaign),
+      withCatalog ? readCatalogData().then(data => projectCatalog(data, company.canViewPrices)).catch(() => undefined) : undefined,
+    ]);
     const key = visitKey(token);
-    const welcomeName = customerWelcomeName(matches[0].name);
+    const welcomeName = customerWelcomeName(company.name);
     const images = request.headers.get("accept") === "application/x-swatch-cover"
       ? await rowImages(request.nextUrl.searchParams).catch(() => []) : [];
-    const response = images.length
-      ? new NextResponse(leadStream({ welcomeName, visitKey: key, images }), { headers: {
+    const metadata = { welcomeName, visitKey: key, images, ...(catalog && { catalog }) };
+    const line = images.length ? JSON.stringify(metadata) : "";
+    let response;
+    if (line && (!catalog || Buffer.byteLength(line) <= 512 * 1024)) {
+      const gzip = Boolean(catalog && /(?:^|,)[ ]*gzip[ ]*(?:,|$)/i.test(request.headers.get("accept-encoding") ?? ""));
+      const stream = leadStream(metadata, line);
+      response = new NextResponse(gzip ? stream.pipeThrough(new CompressionStream("gzip")) : stream, { headers: {
         "Content-Type": "application/x-swatch-cover",
+        ...(gzip && { "Content-Encoding": "gzip", "Vary": "Accept-Encoding" }),
         "Cache-Control": "private, no-store, no-transform", "CDN-Cache-Control": "no-store",
         "Vercel-CDN-Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow",
-      } })
-      : json({ ok: true, visitKey: key, welcomeName });
+      } });
+    } else {
+      response = json({ ok: true, visitKey: key, welcomeName, ...(catalog && { catalog }) });
+    }
     response.cookies.set(cookieName, token, {
       httpOnly: true,
       sameSite: "strict",

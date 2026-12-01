@@ -29,6 +29,8 @@ function load(file, dependencies = {}, testFetch = fetch, testClock = performanc
     exports,
     require: (name) => Object.hasOwn(dependencies, name)
       ? dependencies[name]
+      : (name === "./data" && file.endsWith("/catalog/route.ts")) || name === "../catalog/data"
+        ? load("src/app/api/swatches/catalog/data.ts", dependencies, testFetch, testClock)
       : name === "@/lib/web-inquiry-slack" ? {scheduleConfirmedWebInquirySlack() {}}
       : name === "@/app/swatches/welcome-name" ? load("src/app/swatches/welcome-name.ts")
       : /^(?:\.\/|\.\.\/)google-credentials$/.test(name) ? googleCredentials : require(name),
@@ -222,6 +224,30 @@ test("catalog stays private until a valid active company code is logged", async 
   assert.equal(variants[1].rolls[0].yards, 0.5);
   assert.equal(variants[0].image, null);
   assert.ok(!JSON.stringify(listed.body).includes("example.invalid"));
+});
+
+test("initial catalog reads fresh inventory once, projects the submitted company's prices and logs the visit", async () => {
+  const { routes, reads, writes } = setup([...crmRows, ["Quote", "quote@example.invalid", "B002", "활성", "비공개"]]);
+  async function enter(code) {
+    const req = request({ code });
+    req.headers.set("X-Swatches-Initial-Catalog", "1");
+    return routes.access.POST(req);
+  }
+
+  assert.equal((await enter("1458")).status, 401);
+  assert.deepEqual(reads, ["crm"]);
+  assert.equal(writes.length, 0);
+  reads.length = 0;
+  const priced = await enter("0358");
+  assert.equal(priced.body.catalog.patterns[0].variants[0].price, 4200);
+  assert.deepEqual(reads, ["crm", "inventory"]);
+  assert.equal(writes.length, 1);
+  assert.equal(priced.headers["Cache-Control"], "private, no-store");
+  const quote = await enter("B002");
+  assert.equal(quote.body.catalog.canViewPrices, false);
+  assert.equal(quote.body.catalog.patterns[0].variants[0].rolls.length, 2);
+  assert.equal(Object.hasOwn(quote.body.catalog.patterns[0].variants[0], "price"), false);
+  assert.doesNotMatch(JSON.stringify(quote.body.catalog), /example.invalid/);
 });
 
 test("inquiry checks live prices, stock and duplicates before recording and notifying", async () => {
@@ -1232,6 +1258,7 @@ test("split access emits visit binding only after successful fresh CRM check and
       "../session": {sameOrigin: () => true, equal: (a,b) => a === b, createSession: () => "fixture-session", visitKey, cookieName:"yj_swatches", sessionSeconds:3600, json: (data,status) => { const response = Response.json(data,{status}); response.cookies = new Map(); return response; }},
       "./attempt-guard": {accessAttemptSource: () => "",createAccessAttemptLimiter: () => () => 0,readAccessJson: async () => ({code:"8S42"})},
       "../first-row/plan": {rowImages: async () => {calls.push("plan"); if (planMode === "unavailable") throw Error("fixture planner unavailable"); return planMode === "empty" ? [] : ["/api/swatches/photo?sku=S85"];}},
+      "../catalog/data": {},
       "../first-row/lead": {leadStream: data => {calls.push("lead"); return JSON.stringify(data)+"\n";}}
     });
     const result = await POST({headers:new Headers({accept:"application/x-swatch-cover"}),nextUrl:new URL("http://localhost/swatches")});

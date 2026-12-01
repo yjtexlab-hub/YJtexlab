@@ -1,28 +1,30 @@
 // The login is successful as soon as the bounded metadata line arrives. A
 // missing, short or invalid image affects only its speculative delivery.
-export async function readAccessCover(response: Response) {
+export async function readAccessCover(response: Response, metadataLimit = 2048) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing access response");
-  let buffer = new Uint8Array(0);
+  let buffer: Uint8Array = new Uint8Array(0);
   async function line(limit: number) {
+    const decoder = new TextDecoder();
+    let text = "";
+    let bytes = 0;
     for (;;) {
       const end = buffer.indexOf(10);
-      if (end >= 0 && end <= limit) {
-        const value = new TextDecoder().decode(buffer.subarray(0, end));
+      const part = end < 0 ? buffer : buffer.subarray(0, end);
+      bytes += part.length;
+      if (bytes > limit) throw new Error("Invalid access frame");
+      text += decoder.decode(part, { stream: end < 0 });
+      if (end >= 0) {
         buffer = buffer.subarray(end + 1);
-        return value;
+        return text;
       }
-      if (buffer.length > limit) throw new Error("Invalid access frame");
-      const { done, value } = await reader!.read();
-      if (done) throw new Error("Short access frame");
-      const joined = new Uint8Array(buffer.length + value.length);
-      joined.set(buffer);
-      joined.set(value, buffer.length);
-      buffer = joined;
+      const chunk = await reader!.read();
+      if (chunk.done) throw new Error("Short access frame");
+      buffer = chunk.value;
     }
   }
   try {
-    const result = JSON.parse(await line(2048));
+    const result = JSON.parse(await line(metadataLimit));
     const image = (async (): Promise<Blob | undefined> => {
       try {
         const size = Number(await line(8));

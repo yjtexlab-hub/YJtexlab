@@ -1,10 +1,6 @@
 import { type NextRequest } from "next/server";
-import { readCatalog } from "../sheets";
-import { withSwatchPhotos } from "../design/photos";
-import { listThumbnailUrl } from "../design/drive-list-thumbnails";
-import { readSwatchesLayout } from "../design/store";
+import { readCatalogData, projectCatalog } from "./data";
 import { json } from "../session";
-import { customerPatterns } from "../price-visibility";
 import { readActiveCompany } from "../active-session";
 
 function elapsed(started: number, ended: number) {
@@ -17,25 +13,9 @@ export async function GET(request: NextRequest) {
     const company = await readActiveCompany(request);
     if (!company) return json({ error: "고객 코드를 입력해 주세요." }, 401);
     const authenticated = performance.now();
-    const [catalog, layout] = await Promise.all([
-      readCatalog(),
-      readSwatchesLayout().catch(() => undefined),
-    ]);
+    const snapshot = await readCatalogData();
     const dataReady = performance.now();
-    const patterns = await withSwatchPhotos(catalog.patterns, false).catch(() => catalog.patterns);
-    const withThumbnails = patterns.map(pattern => ({
-      ...pattern,
-      variants: pattern.variants.map(variant => ({
-        ...variant,
-        listThumb: listThumbnailUrl(variant.sku, variant.image),
-      })),
-    }));
-    const body = {
-      updatedAt: catalog.updatedAt,
-      canViewPrices: company.canViewPrices,
-      layout,
-      patterns: customerPatterns(withThumbnails, company.canViewPrices),
-    };
+    const body = await projectCatalog(snapshot, company.canViewPrices);
     const projected = performance.now();
     const response = json(body);
     const serialized = performance.now();

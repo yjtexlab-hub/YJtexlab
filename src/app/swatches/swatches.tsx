@@ -52,6 +52,14 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
     // The accepted code input has unmounted; give keyboard users a stable destination.
     if (node && document.activeElement === document.body) node.focus({ preventScroll: true });
   }, []);
+  useEffect(() => {
+    if (!firstCoverReady || !catalog || document.hidden ||
+        (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ||
+        !catalog.patterns.some(group => group.variants.some(variant => variant.video))) return;
+    // Only the player code is warmed. The selected film is requested in its detail view.
+    void import("./fabric-film").catch(() => {});
+  }, [firstCoverReady, catalog]);
+
   const [accessError, setAccessError] = useState<TextKey | "">("");
   const [accessPending, setAccessPending] = useState(false);
   const visit = useRef("");
@@ -130,9 +138,10 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
     setReceipt(null);
     try {
       const viewport = splitViewport();
+      const withCatalog = !new URLSearchParams(location.search).has("swatchPerf");
       const response = await fetch(`${api}/access${viewport ? "?" + viewport : ""}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(viewport && { Accept: "application/x-swatch-cover" }) },
+        headers: { "Content-Type": "application/json", ...(withCatalog && { "X-Swatches-Initial-Catalog": "1" }), ...(viewport && { Accept: "application/x-swatch-cover" }) },
         body: JSON.stringify({ code: validated, campaign: campaignParams().campaign_name }),
       });
       if (!response.ok) {
@@ -140,7 +149,7 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
         return;
       }
       const framed = response.headers.get("content-type") === "application/x-swatch-cover";
-      const cover = framed ? await readAccessCover(response).catch(() => undefined) : undefined;
+      const cover = framed ? await readAccessCover(response, withCatalog ? 512 * 1024 : 2048).catch(() => undefined) : undefined;
       const result = framed ? cover?.result : await response.json();
       if (!result || typeof result.visitKey !== "string" || !result.visitKey) {
         cover?.cancel();
@@ -156,7 +165,13 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
       setWelcomeName(typeof result.welcomeName === "string" ? result.welcomeName : "");
       setCode("");
       setStatus("ready");
-      await loadCatalog();
+      if (result.catalog && Array.isArray(result.catalog.patterns)) {
+        prepareCovers();
+        setStockError("");
+        setCatalog(result.catalog);
+      } else {
+        await loadCatalog();
+      }
     } catch {
       setWelcomeName(null);
       setWelcomePreparing(false);
@@ -361,7 +376,7 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
     </> : catalog && <Grid patterns={visiblePatterns} language={language}
       query={query} onQuery={setQuery} onOpen={openPattern} layout={catalog.layout}
       warmBehindWelcome={welcomePreparing}
-      onFirstCoverReady={welcomePreparing ? markFirstCoverReady : undefined} />}
+      onFirstCoverReady={firstCoverReady ? undefined : markFirstCoverReady} />}
 
     <dialog className={styles.cart} ref={cartDialog} aria-labelledby="cart-title">
       <div className={styles.cartBody}>
