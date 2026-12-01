@@ -11,6 +11,15 @@ import { accessAttemptSource, createAccessAttemptLimiter, readAccessJson } from 
 
 const consumeAttempt = createAccessAttemptLimiter();
 const hostedByVercel = process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV || process.env.VERCEL_TARGET_ENV);
+const frameLimit = 512 * 1024;
+
+function packCatalog(catalog: Awaited<ReturnType<typeof projectCatalog>> | undefined) {
+  if (!catalog) return;
+  const snapshot = JSON.stringify(catalog);
+  if (Buffer.byteLength(snapshot) > frameLimit) return;
+  const catalogGzip = gzipSync(snapshot, { level: 1 }).toString("base64");
+  if (catalogGzip.length + 32 <= frameLimit) return { catalogGzip };
+}
 
 export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return json({ error: "접근할 수 없습니다." }, 403);
@@ -44,27 +53,23 @@ export async function POST(request: NextRequest) {
       const cover = withCatalog && images.length ? coverResponse(images[0]).catch(() => undefined) : undefined;
       return { images, cover };
     });
-    const [{ images, cover }, catalog] = await Promise.all([
-      verifiedRow,
-      withCatalog ? readCatalogData().then(data => projectCatalog(data, company.canViewPrices)).catch(() => undefined) : undefined,
-    ]);
+    const pendingCatalog = withCatalog
+      ? readCatalogData().then(data => projectCatalog(data, company.canViewPrices)).catch(() => undefined) : undefined;
+    const { images, cover } = await verifiedRow;
+    const earlyRow = pendingCatalog && images.length > 0 && request.headers.get("X-Swatches-Cover-Version") === "2";
+    const catalog = earlyRow ? undefined : await pendingCatalog;
     const key = visitKey(token);
     const welcomeName = customerWelcomeName(company.name);
     const metadata = { welcomeName, visitKey: key, images };
-    let line = "";
-    if (images.length) {
-      const snapshot = catalog && JSON.stringify(catalog);
-      if (!snapshot) line = JSON.stringify(metadata);
-      else if (Buffer.byteLength(snapshot) <= 512 * 1024) {
-        // Compress only JSON. Intermediaries may remove HTTP Content-Encoding;
-        // the already-compressed cover must keep its original framing and bytes.
-        line = JSON.stringify({ ...metadata, catalogGzip: gzipSync(snapshot, { level: 1 }).toString("base64") });
-      }
-    }
+    const packed = packCatalog(catalog);
+    const line = images.length && (!catalog || packed) ? JSON.stringify({ ...metadata, ...packed }) : "";
     let response;
-    if (line && Buffer.byteLength(line) <= 512 * 1024) {
-      response = new NextResponse(leadStream(metadata, line, cover), { headers: {
+    if (line && Buffer.byteLength(line) <= frameLimit) {
+      // Version 2 can start the rest of the row without waiting for the Sheet.
+      const nextLine = earlyRow ? pendingCatalog.then(data => JSON.stringify(packCatalog(data) ?? {})) : undefined;
+      response = new NextResponse(leadStream(metadata, line, cover, nextLine), { headers: {
         "Content-Type": "application/x-swatch-cover",
+        ...(earlyRow && { "X-Swatches-Cover-Version": "2" }),
         "Cache-Control": "private, no-store, no-transform", "CDN-Cache-Control": "no-store",
         "Vercel-CDN-Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow",

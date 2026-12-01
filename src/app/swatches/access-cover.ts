@@ -1,5 +1,13 @@
-// The login is successful as soon as the bounded metadata line arrives. A
-// missing, short or invalid image affects only its speculative delivery.
+async function unpackCatalog(payload: { catalogGzip?: unknown }) {
+  if (typeof payload?.catalogGzip !== "string") return;
+  try {
+    const bytes = Uint8Array.from(atob(payload.catalogGzip), char => char.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return await new Response(stream).json();
+  } catch { /* Keep the accepted session. The client can read the regular catalog. */ }
+}
+
+// The login is successful as soon as the bounded metadata line arrives.
 export async function readAccessCover(response: Response, metadataLimit = 2048) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing access response");
@@ -24,9 +32,13 @@ export async function readAccessCover(response: Response, metadataLimit = 2048) 
     }
   }
   try {
-    const result = JSON.parse(await line(metadataLimit));
+    const earlyRow = response.headers.get("X-Swatches-Cover-Version") === "2";
+    const result = JSON.parse(await line(earlyRow ? 2048 : metadataLimit));
+    const catalogRecord = earlyRow ? line(512 * 1024).then(text => JSON.parse(text)) : undefined;
+    const catalog = catalogRecord?.then(unpackCatalog).catch(() => undefined);
     const image = (async (): Promise<Blob | undefined> => {
       try {
+        if (catalogRecord) await catalogRecord;
         const size = Number(await line(8));
         if (!Number.isSafeInteger(size) || size < 1 || size > 768 * 1024) return;
         const bytes = new Uint8Array(size);
@@ -46,15 +58,14 @@ export async function readAccessCover(response: Response, metadataLimit = 2048) 
       } catch { return; }
       finally { await reader.cancel().catch(() => undefined); }
     })();
-    if (typeof result.catalogGzip === "string") {
-      try {
-        const bytes = Uint8Array.from(atob(result.catalogGzip), char => char.charCodeAt(0));
-        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-        result.catalog = await new Response(stream).json();
-      } catch { /* Keep the accepted session. The client will read the regular catalog. */ }
+    if (!earlyRow && typeof result.catalogGzip === "string") {
+      result.catalog = await unpackCatalog(result);
       delete result.catalogGzip;
     }
-    return { result, image, cancel: () => { void reader.cancel().catch(() => undefined); } };
+    const cancel = () => { void reader.cancel().catch(() => undefined); };
+    // An image timeout or a resize must not discard the pending inventory line.
+    const discardImage = catalogRecord ? () => { void catalogRecord.then(cancel, cancel); } : cancel;
+    return { result, catalog, image, cancel, discardImage };
   } catch (error) {
     await reader.cancel().catch(() => undefined);
     throw error;

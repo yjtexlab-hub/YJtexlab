@@ -15,12 +15,12 @@ export function imageSize(response: Response) {
     && Number.isSafeInteger(size) && size > 0 && size <= 768 * 1024 ? size : 0;
 }
 
-// First line confirms access. The second line gives the exact length of the
-// independently verified lead, followed by its bytes. Neither waits for the tail.
+// Access line, optional version 2 catalog line, then original image length and bytes.
 export function leadStream(
   metadata: { welcomeName: string; visitKey: string; images: string[] },
   line = JSON.stringify(metadata),
   cover: Promise<Response | undefined> = coverResponse(metadata.images[0]),
+  catalogLine?: Promise<string>,
 ) {
   const encoder = new TextEncoder();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -29,6 +29,10 @@ export function leadStream(
     async start(controller) {
       controller.enqueue(encoder.encode(line + "\n"));
       try {
+        if (catalogLine) {
+          const catalog = await catalogLine;
+          if (!canceled) controller.enqueue(encoder.encode(catalog + "\n"));
+        }
         const response = await cover;
         if (!response) return;
         reader = response.body?.getReader();
@@ -49,6 +53,10 @@ export function leadStream(
         if (!canceled) controller.close();
       }
     },
-    cancel() { canceled = true; return reader?.cancel().catch(() => undefined); },
+    cancel() {
+      canceled = true;
+      if (reader) return reader.cancel().catch(() => undefined);
+      return cover.then(response => response?.body?.cancel()).catch(() => undefined);
+    },
   });
 }

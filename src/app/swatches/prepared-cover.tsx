@@ -77,10 +77,11 @@ function assignBlob(image: HTMLImageElement, src: string, part: Blob) {
   image.src = url;
 }
 
-export function prepareSplitRow(viewport: string, images: unknown, delivery: { image: Promise<Blob | undefined>; cancel: () => void }, visitKey: string) {
+export function prepareSplitRow(viewport: string, images: unknown, delivery: { image: Promise<Blob | undefined>; cancel: () => void; discardImage?: () => void }, visitKey: string) {
+  const discardImage = delivery.discardImage ?? delivery.cancel;
   if (started || !Array.isArray(images) || !images.length || images.length > 5 ||
       !images.every(src => typeof src === "string" && eligible.test(src)) ||
-      new Set(images).size !== images.length) { delivery.cancel(); return; }
+      new Set(images).size !== images.length) { discardImage(); return; }
   started = true;
   const [lead, ...rest] = images as string[];
   const ticket = epoch;
@@ -90,7 +91,7 @@ export function prepareSplitRow(viewport: string, images: unknown, delivery: { i
   const useOrdinaryLead = () => {
     if (settled || ticket !== epoch) return;
     settled = true;
-    delivery.cancel();
+    discardImage();
     first.src = lead;
   };
   const deadline = window.setTimeout(useOrdinaryLead, 2500);

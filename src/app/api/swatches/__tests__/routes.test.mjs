@@ -1298,6 +1298,69 @@ test("compressed initial catalog arrives while protected cover bytes are pending
   }
 });
 
+test("v2 releases row hints after audit while inventory and the approved cover are pending", { timeout: 3000 }, async () => {
+  class StreamResponse extends Response { cookies = new Map(); }
+  let finishAudit, finishInventory, finishPhoto, photoReads = 0;
+  const audit = new Promise(resolve => { finishAudit = resolve; });
+  const inventory = new Promise(resolve => { finishInventory = resolve; });
+  const photo = new Promise(resolve => { finishPhoto = resolve; });
+  const src = "/api/swatches/photo?sku=S85&v=1";
+  const projection = { canViewPrices: false, patterns: [{ name: "S83–S87" }] };
+  const lead = load("src/app/api/swatches/first-row/lead.ts", {
+    "../design/drive-list-thumbnails": {}, "../design/photos": { swatchPhotoResponse() { photoReads++; return photo; } },
+  });
+  const { POST } = load("src/app/api/swatches/access/route.ts", {
+    "next/server": { NextResponse: StreamResponse }, "@/app/swatches/customer-code": codes,
+    "../session": fixtureSession, "./attempt-guard": attemptGuard,
+    "../first-row/plan": { rowImages: async () => [src] }, "../first-row/lead": lead,
+    "../catalog/data": { readCatalogData: () => inventory, projectCatalog: async () => projection },
+    "../sheets": { readCompanies: async () => [{ code: "0358", name: "Test" }], logAccess: () => audit },
+  });
+  const req = request({ code: "0358" });
+  req.headers.set("X-Swatches-Initial-Catalog", "1");
+  req.headers.set("X-Swatches-Cover-Version", "2");
+  req.headers.set("accept", "application/x-swatch-cover");
+  let issued = false;
+  const entering = POST(req).then(response => { issued = true; return response; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(issued, false);
+  assert.equal(photoReads, 0);
+  finishAudit();
+  const response = await entering;
+  assert.equal(response.headers.get("X-Swatches-Cover-Version"), "2");
+  const client = load("src/app/swatches/access-cover.ts");
+  const delivered = await client.readAccessCover(response);
+  assert.equal(delivered.result.visitKey, fixtureSession.visitKey(response.cookies.get("yj_swatches")));
+  assert.deepEqual([...delivered.result.images], [src]);
+  assert.equal(delivered.result.catalog, undefined);
+  assert.equal(photoReads, 1);
+  finishInventory([]);
+  assert.deepEqual((await delivered.catalog).patterns, projection.patterns);
+  finishPhoto(new Response("abc", { headers: { "Content-Length": "3", "Content-Type": "image/webp" } }));
+  assert.equal(await (await delivered.image).text(), "abc");
+});
+
+test("discarding the v2 image preserves the catalog and truncated frames allow ordinary fallback", async () => {
+  const client = load("src/app/swatches/access-cover.ts");
+  const headers = { "X-Swatches-Cover-Version": "2" };
+  const meta = JSON.stringify({ visitKey: "ok", images: [] }) + "\n";
+  let stream;
+  const delivery = await client.readAccessCover(new Response(new ReadableStream({
+    start(controller) { stream = controller; controller.enqueue(new TextEncoder().encode(meta)); },
+  }), { headers }));
+  delivery.discardImage();
+  const compressed = gzipSync(JSON.stringify({ patterns: ["ok"] })).toString("base64");
+  stream.enqueue(new TextEncoder().encode(JSON.stringify({ catalogGzip: compressed }) + "\n"));
+  assert.deepEqual((await delivery.catalog).patterns, ["ok"]);
+  assert.equal(await delivery.image, undefined);
+  for (const incomplete of ["", "bad json\n", "{}\n4\na", '{"catalogGzip":"bad"}\n']) {
+    const fallback = await client.readAccessCover(new Response(meta + incomplete, { headers }));
+    assert.equal(fallback.result.visitKey, "ok");
+    assert.equal(await fallback.catalog, undefined);
+    assert.equal(await fallback.image, undefined);
+  }
+});
+
 test("split access emits visit binding only after successful fresh CRM check and synchronous audit", async () => {
   for (const auditSucceeds of [true, false]) for (const planMode of ["stream", "empty", "unavailable"]) {
     const calls = [];

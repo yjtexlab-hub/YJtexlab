@@ -142,7 +142,8 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
         (!viewport || typeof DecompressionStream !== "undefined");
       const response = await fetch(`${api}/access${viewport ? "?" + viewport : ""}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(withCatalog && { "X-Swatches-Initial-Catalog": "1" }), ...(viewport && { Accept: "application/x-swatch-cover" }) },
+        headers: { "Content-Type": "application/json", ...(withCatalog && { "X-Swatches-Initial-Catalog": "1" }),
+          ...(viewport && { Accept: "application/x-swatch-cover" }), ...(withCatalog && viewport && { "X-Swatches-Cover-Version": "2" }) },
         body: JSON.stringify({ code: validated, campaign: campaignParams().campaign_name }),
       });
       if (!response.ok) {
@@ -159,17 +160,18 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
       visit.current = result.visitKey;
       performance.mark("swatches-access-accepted");
       if (cover && viewport && viewport === splitViewport()) prepareSplitRow(viewport, result.images, cover, result.visitKey);
-      else cover?.cancel();
+      else cover?.discardImage();
       void import("./specimen-grid").catch(() => {});
       setFirstCoverReady(false);
       setWelcomePreparing(true);
       setWelcomeName(typeof result.welcomeName === "string" ? result.welcomeName : "");
       setCode("");
       setStatus("ready");
-      if (result.catalog && Array.isArray(result.catalog.patterns)) {
+      const initialCatalog = cover?.catalog ? await cover.catalog : result.catalog;
+      if (initialCatalog && Array.isArray(initialCatalog.patterns)) {
         prepareCovers();
         setStockError("");
-        setCatalog(result.catalog);
+        setCatalog(initialCatalog);
       } else {
         await loadCatalog();
       }
