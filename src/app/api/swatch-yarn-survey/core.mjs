@@ -31,6 +31,10 @@ export function authenticate(publicKey, header, now=Math.floor(Date.now()/1000),
     return verify(null,message(match.slice(1,4).join('.')),key,signature) ? match[1] : null;
   } catch { return null; }
 }
+export function isRevokedSurveySession(id, config) {
+  return uuidPattern.test(id) && (config ?? '').split(',').slice(0,50)
+    .some(candidate => uuidPattern.test(candidate) && candidate === id);
+}
 export function validatedPut(body, groups) {
   if (!body || typeof body!=='object' || Object.keys(body).sort().join(',')!=='answer,groupId') return null;
   if (!groups.some(g=>g.id===body.groupId) || typeof body.answer!=='string') return null;

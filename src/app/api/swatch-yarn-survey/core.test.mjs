@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
-import { mint, authenticate, scheduleHash, validatedPut, backendOrigin } from './core.mjs';
+import { mint, authenticate, isRevokedSurveySession, scheduleHash, validatedPut, backendOrigin } from './core.mjs';
 const fixture=[{id:'fixture',label:'fixture',codes:['X1','X2']}];
 const pair=generateKeyPairSync('ed25519'), otherPair=generateKeyPairSync('ed25519');
 const spki=key=>key.export({type:'spki',format:'der'}).toString('base64url');
@@ -32,4 +32,13 @@ test('public keys alone cannot issue links and unconfigured verifier fails close
  const segments=t.split('.');
  segments[3]=(segments[3][0]==='A'?'B':'A')+segments[3].slice(1);
  assert.equal(authenticate(pub,'Bearer '+segments.join('.'),now),null);
+});
+
+test('reset revokes only the replaced, still valid session',()=>{
+ const previous=authenticate(pub,'Bearer '+mint(pair.privateKey,hash,now),now,hash);
+ const fresh=authenticate(pub,'Bearer '+mint(pair.privateKey,hash,now),now,hash);
+ assert.ok(previous && fresh && previous!==fresh);
+ assert.ok(isRevokedSurveySession(previous,previous));
+ assert.equal(isRevokedSurveySession(fresh,previous),false);
+ for(const bad of [undefined,'*',previous+'x',previous.slice(0,-1), 'prefix-'+previous]) assert.equal(isRevokedSurveySession(previous,bad),false);
 });

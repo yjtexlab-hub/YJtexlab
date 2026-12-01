@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { readYarnGroups } from "./catalog";
-import { authenticate, backendOrigin, scheduleHash, validatedPut } from "./core.mjs";
+import { authenticate, backendOrigin, isRevokedSurveySession, scheduleHash, validatedPut } from "./core.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,6 +37,7 @@ async function handle(request: NextRequest, operation: "read"|"put"|"final") {
       return reply({error:"origin"},403);
     const id = authenticate(process.env.SWATCH_YARN_SURVEY_PUBLIC_KEY,request.headers.get("authorization"));
     if (!id) return reply({error:"unauthorized"},401);
+    if (isRevokedSurveySession(id,process.env.SWATCH_YARN_SURVEY_REVOKED_SESSION_IDS)) return reply({error:"superseded"},410);
     const groups=await readYarnGroups();
     if (!authenticate(process.env.SWATCH_YARN_SURVEY_PUBLIC_KEY,request.headers.get("authorization"),undefined,scheduleHash(groups)))
       return reply({error:"scope_changed"},409);
