@@ -144,11 +144,11 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
     try {
       const viewport = splitViewport();
       const withCatalog = !new URLSearchParams(location.search).has("swatchPerf") &&
-        (!viewport || typeof DecompressionStream !== "undefined");
+        typeof DecompressionStream !== "undefined";
       const response = await fetch(`${api}/access${viewport ? "?" + viewport : ""}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(withCatalog && { "X-Swatches-Initial-Catalog": "1" }),
-          ...(viewport && { Accept: "application/x-swatch-cover" }), ...(withCatalog && viewport && { "X-Swatches-Cover-Version": "2" }) },
+        headers: { "Content-Type": "application/json", ...((viewport || withCatalog) && { Accept: "application/x-swatch-cover" }),
+          ...(withCatalog && { "X-Swatches-Initial-Catalog": "1", "X-Swatches-Cover-Version": "2" }) },
         body: JSON.stringify({ code: validated, campaign: campaignParams().campaign_name }),
       });
       if (!response.ok) {

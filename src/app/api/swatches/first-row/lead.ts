@@ -19,7 +19,7 @@ export function imageSize(response: Response) {
 export function leadStream(
   metadata: { welcomeName: string; visitKey: string; images: string[] },
   line = JSON.stringify(metadata),
-  cover: Promise<Response | undefined> = coverResponse(metadata.images[0]),
+  cover: Promise<Response | undefined> | undefined = metadata.images.length ? coverResponse(metadata.images[0]) : undefined,
   catalogLine?: Promise<string>,
 ) {
   const encoder = new TextEncoder();
@@ -56,7 +56,7 @@ export function leadStream(
     cancel() {
       canceled = true;
       if (reader) return reader.cancel().catch(() => undefined);
-      return cover.then(response => response?.body?.cancel()).catch(() => undefined);
+      return cover?.then(response => response?.body?.cancel()).catch(() => undefined);
     },
   });
 }

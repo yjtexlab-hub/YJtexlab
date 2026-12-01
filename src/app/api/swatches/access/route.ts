@@ -45,9 +45,9 @@ export async function POST(request: NextRequest) {
     // A catalog sent in this response belongs to the document that submitted the
     // code. The authenticated GET still checks its cookie, visit key and live CRM row.
     const withCatalog = request.headers.get("X-Swatches-Initial-Catalog") === "1";
+    const acceptsCover = request.headers.get("accept") === "application/x-swatch-cover";
     const verifiedRow = logAccess(company, campaign).then(async () => {
-      const images = request.headers.get("accept") === "application/x-swatch-cover"
-        ? await rowImages(request.nextUrl.searchParams).catch(() => []) : [];
+      const images = acceptsCover ? await rowImages(request.nextUrl.searchParams).catch(() => []) : [];
       // Only a logged visit can start the private read. Its first cover and the
       // fresh inventory can now arrive independently from their providers.
       const cover = withCatalog && images.length ? coverResponse(images[0]).catch(() => undefined) : undefined;
@@ -56,20 +56,20 @@ export async function POST(request: NextRequest) {
     const pendingCatalog = withCatalog
       ? readCatalogData().then(data => projectCatalog(data, company.canViewPrices)).catch(() => undefined) : undefined;
     const { images, cover } = await verifiedRow;
-    const earlyRow = pendingCatalog && images.length > 0 && request.headers.get("X-Swatches-Cover-Version") === "2";
-    const catalog = earlyRow ? undefined : await pendingCatalog;
+    // V2 can stream the catalog with an empty image list on slow or data-saving connections.
+    const earlyCatalog = pendingCatalog && acceptsCover && request.headers.get("X-Swatches-Cover-Version") === "2";
+    const catalog = earlyCatalog ? undefined : await pendingCatalog;
     const key = visitKey(token);
-    const welcomeName = customerWelcomeName(company.name);
+    const welcomeName = customerWelcomeName(matches[0].name);
     const metadata = { welcomeName, visitKey: key, images };
     const packed = packCatalog(catalog);
-    const line = images.length && (!catalog || packed) ? JSON.stringify({ ...metadata, ...packed }) : "";
+    const line = (earlyCatalog || images.length) && (!catalog || packed) ? JSON.stringify({ ...metadata, ...packed }) : "";
     let response;
     if (line && Buffer.byteLength(line) <= frameLimit) {
-      // Version 2 can start the rest of the row without waiting for the Sheet.
-      const nextLine = earlyRow ? pendingCatalog.then(data => JSON.stringify(packCatalog(data) ?? {})) : undefined;
+      const nextLine = earlyCatalog ? pendingCatalog.then(data => JSON.stringify(packCatalog(data) ?? {})) : undefined;
       response = new NextResponse(leadStream(metadata, line, cover, nextLine), { headers: {
         "Content-Type": "application/x-swatch-cover",
-        ...(earlyRow && { "X-Swatches-Cover-Version": "2" }),
+        ...(earlyCatalog && { "X-Swatches-Cover-Version": "2" }),
         "Cache-Control": "private, no-store, no-transform", "CDN-Cache-Control": "no-store",
         "Vercel-CDN-Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow",

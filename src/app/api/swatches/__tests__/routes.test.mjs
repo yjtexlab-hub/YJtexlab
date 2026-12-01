@@ -1340,6 +1340,50 @@ test("v2 releases row hints after audit while inventory and the approved cover a
   assert.equal(await (await delivered.image).text(), "abc");
 });
 
+test("v2 confirms the visit before slow inventory even without first-row photos", async () => {
+  class StreamResponse extends Response { cookies = new Map(); }
+  for (const viewport of ["", "?width=390&dpr=3"]) {
+    let finishInventory;
+    const inventory = new Promise(resolve => { finishInventory = resolve; });
+    let inventoryReads = 0, mediaReads = 0;
+    const projection = { canViewPrices: false, patterns: [] };
+    const lead = load("src/app/api/swatches/first-row/lead.ts", {
+      "../design/drive-list-thumbnails": {},
+      "../design/photos": { swatchPhotoResponse() { mediaReads++; throw Error("Unexpected image read"); } },
+    });
+    const { POST } = load("src/app/api/swatches/access/route.ts", {
+      "next/server": { NextResponse: StreamResponse }, "@/app/swatches/customer-code": codes, "./attempt-guard": attemptGuard,
+      "../session": { ...fixtureSession, json(body, status = 200) {
+        return new StreamResponse(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+      } },
+      "../first-row/plan": { rowImages: async () => [] }, "../first-row/lead": lead,
+      "../catalog/data": { readCatalogData() { inventoryReads++; return inventory; }, projectCatalog: async () => projection },
+      "../sheets": { readCompanies: async () => [{ code: "0358", name: "Test" }], logAccess: async () => {} },
+    });
+    const req = request({ code: "0358" });
+    req.nextUrl = new URL("/swatches" + viewport, origin);
+    req.headers.set("X-Swatches-Initial-Catalog", "1");
+    req.headers.set("X-Swatches-Cover-Version", "2");
+    req.headers.set("accept", "application/x-swatch-cover");
+    let issued = false;
+    const entering = POST(req).then(response => { issued = true; return response; });
+    await new Promise(resolve => setImmediate(resolve));
+    try {
+      assert.equal(issued, true, "inventory must not block the accepted code");
+      const response = await entering;
+      assert.equal(response.headers.get("X-Swatches-Cover-Version"), "2");
+      const delivery = await load("src/app/swatches/access-cover.ts").readAccessCover(response);
+      assert.equal(delivery.result.visitKey, fixtureSession.visitKey(response.cookies.get("yj_swatches")));
+      assert.deepEqual([...delivery.result.images], []);
+      finishInventory([]);
+      assert.deepEqual(await delivery.catalog, projection);
+      assert.equal(await delivery.image, undefined);
+      assert.equal(inventoryReads, 1);
+      assert.equal(mediaReads, 0);
+    } finally { finishInventory([]); }
+  }
+});
+
 test("discarding the v2 image preserves the catalog and truncated frames allow ordinary fallback", async () => {
   const client = load("src/app/swatches/access-cover.ts");
   const headers = { "X-Swatches-Cover-Version": "2" };
