@@ -138,7 +138,8 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
     setReceipt(null);
     try {
       const viewport = splitViewport();
-      const withCatalog = !new URLSearchParams(location.search).has("swatchPerf");
+      const withCatalog = !new URLSearchParams(location.search).has("swatchPerf") &&
+        (!viewport || typeof DecompressionStream !== "undefined");
       const response = await fetch(`${api}/access${viewport ? "?" + viewport : ""}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(withCatalog && { "X-Swatches-Initial-Catalog": "1" }), ...(viewport && { Accept: "application/x-swatch-cover" }) },

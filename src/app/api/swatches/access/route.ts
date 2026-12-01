@@ -1,5 +1,4 @@
-import { Duplex } from "node:stream";
-import { constants, createGzip } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import { NextResponse, type NextRequest } from "next/server";
 import { customerWelcomeName } from "@/app/swatches/welcome-name";
 import { customerCode } from "@/app/swatches/customer-code";
@@ -45,20 +44,21 @@ export async function POST(request: NextRequest) {
     const welcomeName = customerWelcomeName(company.name);
     const images = request.headers.get("accept") === "application/x-swatch-cover"
       ? await rowImages(request.nextUrl.searchParams).catch(() => []) : [];
-    const metadata = { welcomeName, visitKey: key, images, ...(catalog && { catalog }) };
-    const line = images.length ? JSON.stringify(metadata) : "";
+    const metadata = { welcomeName, visitKey: key, images };
+    let line = "";
+    if (images.length) {
+      const snapshot = catalog && JSON.stringify(catalog);
+      if (!snapshot) line = JSON.stringify(metadata);
+      else if (Buffer.byteLength(snapshot) <= 512 * 1024) {
+        // Compress only JSON. Intermediaries may remove HTTP Content-Encoding;
+        // the already-compressed cover must keep its original framing and bytes.
+        line = JSON.stringify({ ...metadata, catalogGzip: gzipSync(snapshot, { level: 1 }).toString("base64") });
+      }
+    }
     let response;
-    if (line && (!catalog || Buffer.byteLength(line) <= 512 * 1024)) {
-      const gzip = Boolean(catalog && /(?:^|,)[ ]*gzip[ ]*(?:,|$)/i.test(request.headers.get("accept-encoding") ?? ""));
-      const stream = leadStream(metadata, line);
-      // Flush the catalog even when its compressed size is smaller than the zlib buffer.
-      // A slow first photo must not postpone metadata, the grid or the other cover requests.
-      const body = gzip
-        ? stream.pipeThrough(Duplex.toWeb(createGzip({ level: 1, flush: constants.Z_SYNC_FLUSH })) as ReadableWritablePair<Uint8Array, Uint8Array>)
-        : stream;
-      response = new NextResponse(body, { headers: {
+    if (line && Buffer.byteLength(line) <= 512 * 1024) {
+      response = new NextResponse(leadStream(metadata, line), { headers: {
         "Content-Type": "application/x-swatch-cover",
-        ...(gzip && { "Content-Encoding": "gzip", "Vary": "Accept-Encoding" }),
         "Cache-Control": "private, no-store, no-transform", "CDN-Cache-Control": "no-store",
         "Vercel-CDN-Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow",

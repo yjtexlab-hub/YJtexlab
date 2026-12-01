@@ -46,6 +46,14 @@ export async function readAccessCover(response: Response, metadataLimit = 2048) 
       } catch { return; }
       finally { await reader.cancel().catch(() => undefined); }
     })();
+    if (typeof result.catalogGzip === "string") {
+      try {
+        const bytes = Uint8Array.from(atob(result.catalogGzip), char => char.charCodeAt(0));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        result.catalog = await new Response(stream).json();
+      } catch { /* Keep the accepted session. The client will read the regular catalog. */ }
+      delete result.catalogGzip;
+    }
     return { result, image, cancel: () => { void reader.cancel().catch(() => undefined); } };
   } catch (error) {
     await reader.cancel().catch(() => undefined);

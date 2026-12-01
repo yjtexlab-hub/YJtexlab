@@ -36,7 +36,7 @@ function load(file, dependencies = {}, testFetch = fetch, testClock = performanc
       : /^(?:\.\/|\.\.\/)google-credentials$/.test(name) ? googleCredentials : require(name),
     process: { env, cwd: process.cwd },
     performance: testClock,
-    Buffer, Blob, FormData, ReadableStream, Uint8Array, URL, fetch: testFetch, Response, Headers, setTimeout, clearTimeout, AbortController, TextDecoder, TextEncoder,
+    Buffer, Blob, FormData, ReadableStream, DecompressionStream, atob, Uint8Array, URL, fetch: testFetch, Response, Headers, setTimeout, clearTimeout, AbortController, TextDecoder, TextEncoder,
     console: { error() {}, warn() {} },
   });
   return exports;
@@ -1267,13 +1267,12 @@ test("compressed initial catalog arrives while protected cover bytes are pending
   req.headers.set("accept", "application/x-swatch-cover");
   req.headers.set("accept-encoding", "gzip, deflate, br");
   const response = await POST(req);
-  assert.equal(response.headers.get("content-encoding"), "gzip");
-  const decoded = response.body.pipeThrough(new DecompressionStream("gzip"));
+  assert.equal(response.headers.has("content-encoding"), false);
   const client = load("src/app/swatches/access-cover.ts");
   let deadline;
   try {
     const { result, image } = await Promise.race([
-      client.readAccessCover(new Response(decoded), 512 * 1024),
+      client.readAccessCover(response, 512 * 1024),
       new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("Catalog blocked on media")), 2000); }),
     ]);
     assert.equal(result.catalog.patterns[0].name, projection.patterns[0].name);
