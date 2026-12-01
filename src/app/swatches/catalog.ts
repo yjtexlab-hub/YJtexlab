@@ -14,6 +14,7 @@ export type Variant = {
   price?: number | null;
   image: string | null;
   listThumb?: string;
+  listThumbWidth?: number;
   video?: string | null;
   reverse?: string | null;
   visual?: PhotoVisual;

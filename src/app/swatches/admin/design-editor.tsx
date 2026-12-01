@@ -103,7 +103,7 @@ export default function DesignEditor() {
       if (!response.ok || !result?.image) throw new Error(result?.error || "사진을 올리지 못했습니다.");
       const image: string = result.image;
       setPatterns((previous) => previous.map((pattern) => ({ ...pattern, variants: pattern.variants.map((variant) =>
-        variant.sku === sku ? { ...variant, image } : variant) })));
+        variant.sku === sku ? { ...variant, image, listThumb: result.listThumb, listThumbWidth: result.listThumbWidth } : variant) })));
       setNotice(`${sku} 사진을 저장했습니다.`);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "사진을 올리지 못했습니다.");

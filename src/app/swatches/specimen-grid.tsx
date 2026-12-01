@@ -46,9 +46,9 @@ function observePhoto(node: Element, load: () => void) {
   };
 }
 
-function SpecimenPhoto({ variant, variants, hero, cycle, index, manualSku, groupName, onShown, warmBehindWelcome, warmedCover, allowListThumb, onCoverReady }: {
+function SpecimenPhoto({ variant, variants, hero, cycle, index, manualSku, groupName, onShown, warmBehindWelcome, warmedCover, onCoverReady }: {
   variant: Variant; variants: Variant[]; hero: boolean; cycle: boolean; index: number; manualSku?: string; groupName: string; onShown: (group: string, sku: string) => void;
-  warmBehindWelcome: boolean; warmedCover: boolean; allowListThumb: boolean; onCoverReady?: () => void;
+  warmBehindWelcome: boolean; warmedCover: boolean; onCoverReady?: () => void;
 }) {
   const frame = useRef<HTMLSpanElement>(null);
   const [inRange, setInRange] = useState(false);
@@ -117,17 +117,16 @@ function SpecimenPhoto({ variant, variants, hero, cycle, index, manualSku, group
   }, [cycle, choices, failed, hero, inRange, index, loaded, pending, shown]);
 
   const canRender = warmBehindWelcome ? warmedCover : (hero || inRange || warmedCover);
-  const canUseThumb = allowListThumb && choices.some(entry => entry.listThumb);
-  const [density, setDensity] = useState<"thumbnail" | "original">();
+  const canUseThumb = choices.some(entry => entry.listThumb);
+  const [requiredWidth, setRequiredWidth] = useState(0);
   const [thumbFailures, setThumbFailures] = useState<string[]>([]);
   useLayoutEffect(() => {
     const node = frame.current;
-    if (!node || !canRender || !canUseThumb || density === "original") return;
+    if (!node || !canRender || !canUseThumb) return;
     const measure = () => {
       const width = node.getBoundingClientRect().width;
       // Once an original was chosen, don't downgrade and fetch a second copy.
-      const fits = width > 0 && Math.ceil(width * (window.devicePixelRatio || 1)) <= 384;
-      setDensity(before => before === "original" || !fits ? "original" : "thumbnail");
+      if (width > 0) setRequiredWidth(before => Math.max(before, Math.ceil(width * (window.devicePixelRatio || 1))));
     };
     measure();
     const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
@@ -137,7 +136,7 @@ function SpecimenPhoto({ variant, variants, hero, cycle, index, manualSku, group
       resize?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [canRender, canUseThumb, density]);
+  }, [canRender, canUseThumb]);
   const accent = loaded[shown];
   return <span ref={frame} className={styles.mainSpecimenPhoto} data-rendered-sku={shown} data-painted-sku={accent ? shown : undefined}>
     <span className={styles.unpaintedCover}>
@@ -145,8 +144,8 @@ function SpecimenPhoto({ variant, variants, hero, cycle, index, manualSku, group
     </span>
     {canRender && choices.filter((v) => v.image && requested.includes(v.sku)).map((entry) => {
       const thumbnail = canUseThumb && !!entry.listThumb && !thumbFailures.includes(entry.sku);
-      if (thumbnail && !density) return null;
-      const useThumb = thumbnail && density === "thumbnail";
+      if (thumbnail && !requiredWidth) return null;
+      const useThumb = thumbnail && requiredWidth <= (entry.listThumbWidth ?? 384);
       const src = useThumb ? entry.listThumb! : entry.image!;
       const loadFailed = () => {
         if (useThumb) setThumbFailures(before => before.includes(entry.sku) ? before : [...before, entry.sku]);
@@ -416,7 +415,7 @@ export default function SpecimenGrid({ patterns, language, query, onQuery, onOpe
               aria-pressed={editor ? selected : undefined} aria-label={`${title} · ${group.name}`}>
               <SpecimenPhoto key={representative.image ?? representative.sku} variant={representative} variants={group.variants} hero={!editor && !search && index === 0} cycle={!warmBehindWelcome && !editor && !search && !reducedMotion && !cyclePaused && group.variants.length > 3} index={index}
                 manualSku={manual[group.name]} groupName={group.name} onShown={updateShown}
-                allowListThumb={!editor} warmBehindWelcome={warmBehindWelcome} warmedCover={Boolean(representative.image && warmedCovers.has(representative.image))}
+                warmBehindWelcome={warmBehindWelcome} warmedCover={Boolean(representative.image && warmedCovers.has(representative.image))}
                 onCoverReady={onFirstCoverReady} />
             </button>
           </div>

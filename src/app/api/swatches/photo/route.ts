@@ -9,5 +9,6 @@ export async function GET(request: NextRequest) {
   } catch {
     return json({ error: "지금은 고객 코드를 확인할 수 없습니다." }, 503);
   }
-  return swatchPhotoResponse(request.nextUrl.searchParams.get("sku"));
+  const params = request.nextUrl.searchParams;
+  return swatchPhotoResponse(params.get("sku"), params.get("size") === "list" ? params.get("v") : undefined);
 }

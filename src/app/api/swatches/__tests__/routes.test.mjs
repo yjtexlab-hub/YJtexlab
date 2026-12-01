@@ -1283,3 +1283,87 @@ test("split access emits visit binding only after successful fresh CRM check and
     assert.equal(result.cookies.get("yj_swatches"),"fixture-session");
   }
 });
+
+test("uploaded list images stay authenticated and paired with the correct full photo across replacements", async () => {
+  const fs = require("node:fs/promises"), sharp = require("sharp");
+  const folder = mkdtempSync(join(tmpdir(), "yj-photo-versions-"));
+  const prior = env.SWATCHES_PHOTO_DIRECTORY;
+  env.SWATCHES_PHOTO_DIRECTORY = folder;
+  try {
+    const photos = load("src/app/api/swatches/design/photos.ts", {
+      sharp: { default: sharp }, "./media": { validApprovedSku: () => false }, "./reverse-textures": { hasSwatchReverse: () => false },
+    });
+    let admin = false, customer = false;
+    const reply = { json: (body, status) => Response.json(body, { status }), sameOrigin: () => true };
+    const upload = load("src/app/api/swatches/design/photo/route.ts", {
+      sharp: { default: sharp }, "../photos": photos, "../../sheets": { catalogHasSku: async sku => sku === "S1" },
+      "../auth": { hasDesignSession: () => admin }, "../../session": reply,
+    });
+    const buyer = load("src/app/api/swatches/photo/route.ts", {
+      "../design/photos": photos, "../session": reply, "../active-session": { hasActiveSession: async () => customer },
+    });
+    const image = color => sharp({ create: { width: 1000, height: 1500, channels: 3, background: color } }).png().toBuffer();
+    const request = url => ({ nextUrl: new URL(url, origin), headers: new Headers() });
+    const put = async (color, sku = "S1") => {
+      const bytes = await image(color);
+      return upload.POST({ ...request("/?sku=" + sku), arrayBuffer: async () => bytes });
+    };
+    assert.equal((await put("red")).status, 401);
+    admin = true;
+    assert.equal((await put("red", "UNKNOWN")).status, 404);
+    const red = await (await put("red")).json();
+    assert.equal(red.listThumbWidth, 768);
+    const redFull = await upload.GET(request(red.image));
+    assert.equal((await sharp(Buffer.from(await redFull.arrayBuffer())).metadata()).width, 1000);
+    assert.equal((await buyer.GET(request(red.listThumb))).status, 401);
+    customer = true;
+    const groups = [{ name: "first", variants: [{ sku: "S1" }] }];
+    const variant = async () => (await photos.withSwatchPhotos(groups, false))[0].variants[0];
+    const first = await variant();
+    assert.match(first.listThumb, /^\/api\/swatches\/photo\?sku=S1&v=[^&]+&size=list$/);
+    assert.equal((await sharp(Buffer.from(await (await buyer.GET(request(first.listThumb))).arrayBuffer())).metadata()).width, 768);
+
+    await Promise.all([put("blue"), put("lime")]);
+    const current = await variant();
+    assert.notEqual(first.listThumb, current.listThumb);
+    assert.equal((await buyer.GET(request(first.listThumb))).status, 404);
+    // Legacy files have no derivative. The next read builds it from the open full-size revision.
+    const cacheFile = (await fs.readdir(folder)).find(name => name.endsWith(".list"));
+    await fs.unlink(join(folder, cacheFile));
+    const decoded = async url => sharp(Buffer.from(await (await buyer.GET(request(url))).arrayBuffer())).raw().toBuffer({ resolveWithObject: true });
+    const detail = await decoded(current.image), list = await decoded(current.listThumb);
+    assert.equal(detail.info.width, 1000);
+    assert.equal(list.info.width, 768);
+    for (let ch = 0; ch < 3; ch++) assert.ok(Math.abs(list.data[ch] - detail.data[ch]) <= 5);
+    assert.equal((await fs.readdir(folder)).length, 2);
+  } finally {
+    if (prior === undefined) delete env.SWATCHES_PHOTO_DIRECTORY;
+    else env.SWATCHES_PHOTO_DIRECTORY = prior;
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("photo SKU lookup reads only SKU and group and supports reordered columns without loading rolls", async () => {
+  let reordered = false;
+  const values = {
+    batchGet: async ({ ranges }) => {
+      assert.deepEqual(Array.from(ranges), ["'상품 정보'!A:A", "'상품 정보'!J:J"]);
+      const columns = reordered ? [[["품 명"]], [["SKU"]]] : [[["SKU"], ["S1"], ["S2"]], [["패턴 그룹"], ["group"]]];
+      return { data: { valueRanges: columns.map(values => ({ values })) } };
+    },
+    get: async ({ range }) => {
+      assert.equal(range, "'상품 정보'!A:U");
+      assert.equal(reordered, true);
+      return { data: { values: [["패턴 그룹", "SKU"], ["other", "S2"], ["", "S1"]] } };
+    },
+  };
+  const sheets = load("src/app/api/swatches/sheets.ts", {
+    googleapis: { google: { auth: { GoogleAuth: class {} }, sheets: () => ({ spreadsheets: { values } }) } },
+    "@/app/swatches/customer-code": codes, "@/lib/contact": contact, "@/lib/contact-notification": notification,
+  });
+  assert.equal(await sheets.catalogHasSku("S1"), true);
+  assert.equal(await sheets.catalogHasSku("S2"), false);
+  reordered = true;
+  assert.equal(await sheets.catalogHasSku("S1"), false);
+  assert.equal(await sheets.catalogHasSku("S2"), true);
+});

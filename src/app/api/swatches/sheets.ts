@@ -104,6 +104,26 @@ export function parseCatalog([header = [], ...products]: Row[], [rollHeader = []
   return { patterns: Array.from(patterns.values()), updatedAt: new Date().toISOString() };
 }
 
+export async function catalogHasSku(sku: string) {
+  const client = await sheets();
+  const spreadsheetId = sheetId("SWATCHES_INVENTORY_SHEET_ID");
+  const response = await client.spreadsheets.values.batchGet({
+    spreadsheetId, ranges: ["'상품 정보'!A:A", "'상품 정보'!J:J"], valueRenderOption: "UNFORMATTED_VALUE",
+  });
+  const [skus, groups] = response.data.valueRanges ?? [];
+  const skuRows = skus?.values ?? [], groupRows = groups?.values ?? [];
+  if (cell(skuRows[0]?.[0]) === "SKU" && cell(groupRows[0]?.[0]) === "패턴 그룹") {
+    return skuRows.some((row, i) => i > 0 && cell(row[0]) === sku && Boolean(cell(groupRows[i]?.[0])));
+  }
+  // Operators can reorder columns. Use the same headers and eligibility as parseCatalog.
+  const fallback = await client.spreadsheets.values.get({
+    spreadsheetId, range: "'상품 정보'!A:U", valueRenderOption: "UNFORMATTED_VALUE",
+  });
+  const [headers = [], ...rows] = fallback.data.values ?? [];
+  const skuCol = column(headers, "SKU"), groupCol = column(headers, "패턴 그룹");
+  return rows.some(row => cell(row[skuCol]) === sku && Boolean(cell(row[groupCol])));
+}
+
 export async function readCatalog() {
   const client = await sheets();
   const response = await client.spreadsheets.values.batchGet({

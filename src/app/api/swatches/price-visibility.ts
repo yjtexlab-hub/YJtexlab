@@ -6,8 +6,8 @@ export function customerPatterns(patterns: Pattern[], canViewPrices: boolean): P
   return patterns.map(({ name, patternType, variants }) => ({
     name, patternType,
     variants: variants.map(({ sku, productName, color, composition, width, price, image,
-      listThumb, video, reverse, visual, rolls }) => ({
-      sku, productName, color, composition, width, image, listThumb, video, reverse, visual,
+      listThumb, listThumbWidth, video, reverse, visual, rolls }) => ({
+      sku, productName, color, composition, width, image, listThumb, listThumbWidth, video, reverse, visual,
       rolls: rolls.map(({ id, yards }) => ({ id, yards })),
       ...(canViewPrices ? { price } : {}),
     })),
