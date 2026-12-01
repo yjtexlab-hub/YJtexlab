@@ -14,11 +14,12 @@ function reply(data: unknown, status = 200) {
 }
 
 async function store(input: Record<string, unknown>) {
-  // Enable only when the exact owner-approved existing project and private
-  // review schema have been independently verified. No default/CRM fallback.
+  // Reuse the exact existing server-only backend only if it matches a
+  // separately configured survey pin. No inferred origin or project fallback.
   const origin = backendOrigin(process.env.SWATCH_YARN_SURVEY_PROJECT_REF);
-  const key = process.env.SWATCH_YARN_SURVEY_RPC_SERVICE_KEY;
-  if (!key || key.length < 32) throw new Error("Survey storage disabled");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (process.env.CRM_BACKEND !== "supabase" || process.env.SUPABASE_URL !== origin ||
+      !key || key.length < 32) throw new Error("Survey storage disabled");
   const res = await fetch(origin + "/rest/v1/rpc/swatch_yarn_survey_operation", {
     method: "POST", redirect: "error", cache: "no-store",
     signal: AbortSignal.timeout(5000),
