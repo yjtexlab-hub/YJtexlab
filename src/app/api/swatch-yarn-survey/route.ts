@@ -35,10 +35,10 @@ async function handle(request: NextRequest, operation: "read"|"put"|"final") {
     if (process.env.SWATCH_YARN_SURVEY_ENABLED !== "true") return reply({error:"unavailable"},503);
     if (operation !== "read" && request.headers.get("origin") !== request.nextUrl.origin)
       return reply({error:"origin"},403);
-    const id = authenticate(process.env.SWATCHES_ADMIN_KEY,request.headers.get("authorization"));
+    const id = authenticate(process.env.SWATCH_YARN_SURVEY_PUBLIC_KEY,request.headers.get("authorization"));
     if (!id) return reply({error:"unauthorized"},401);
     const groups=await readYarnGroups();
-    if (!authenticate(process.env.SWATCHES_ADMIN_KEY,request.headers.get("authorization"),undefined,scheduleHash(groups)))
+    if (!authenticate(process.env.SWATCH_YARN_SURVEY_PUBLIC_KEY,request.headers.get("authorization"),undefined,scheduleHash(groups)))
       return reply({error:"scope_changed"},409);
     if (!groups.length || new Set(groups.map(g=>g.id)).size!==groups.length)
       return reply({error:"catalog"},503);

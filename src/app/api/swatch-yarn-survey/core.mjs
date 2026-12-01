@@ -1,28 +1,35 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID, sign, verify } from 'node:crypto';
 
 const maxTtl = 48 * 60 * 60;
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const sigPattern = /^[A-Za-z0-9_-]{43}$/;
+const sigPattern = /^[A-Za-z0-9_-]{86}$/;
+const publicKeyPattern = /^[A-Za-z0-9_-]{59}$/;
 
-function hmac(secret, value) {
-  if (!secret || secret.length < 32) throw new Error('Survey disabled');
-  return createHmac('sha256', secret).update('yj:swatch-yarn-survey:v1:' + value).digest('base64url');
+function message(value) {
+  return Buffer.from('yj:swatch-yarn-survey:v2:' + value);
 }
 export function scheduleHash(groups) {
   const normalized=groups.map(g=>[g.id,g.label,[...g.codes]]);
   return createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
 }
-export function mint(secret, hash, now=Math.floor(Date.now()/1000)) {
+export function mint(privateKey, hash, now=Math.floor(Date.now()/1000)) {
   if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Survey scope missing');
   const text = randomUUID() + '.' + (now + maxTtl) + '.' + hash;
-  return text + '.' + hmac(secret, text);
+  if (privateKey?.type !== 'private' || privateKey.asymmetricKeyType !== 'ed25519') throw new Error('Invalid signing key');
+  return text + '.' + sign(null, message(text), privateKey).toString('base64url');
 }
-export function authenticate(secret, header, now=Math.floor(Date.now()/1000), expectedHash) {
-  const match = /^Bearer ([^. ]{36})\.(\d{10})\.([a-f0-9]{64})\.([^ .]{43})$/.exec(header ?? '');
+export function authenticate(publicKey, header, now=Math.floor(Date.now()/1000), expectedHash) {
+  const match = /^Bearer ([^. ]{36})\.(\d{10})\.([a-f0-9]{64})\.([^ .]{86})$/.exec(header ?? '');
   if (!match || !uuidPattern.test(match[1]) || !sigPattern.test(match[4])) return null;
   const expires = Number(match[2]);
   if (expires <= now || expires > now + maxTtl || (expectedHash && match[3]!==expectedHash)) return null;
-  return timingSafeEqual(Buffer.from(match[4]),Buffer.from(hmac(secret,match.slice(1,4).join('.')))) ? match[1] : null;
+  if (!publicKeyPattern.test(publicKey ?? '')) return null;
+  try {
+    const key = createPublicKey({key:Buffer.from(publicKey,'base64url'),type:'spki',format:'der'});
+    const signature = Buffer.from(match[4],'base64url');
+    if(key.asymmetricKeyType!=='ed25519'||signature.toString('base64url')!==match[4]) return null;
+    return verify(null,message(match.slice(1,4).join('.')),key,signature) ? match[1] : null;
+  } catch { return null; }
 }
 export function validatedPut(body, groups) {
   if (!body || typeof body!=='object' || Object.keys(body).sort().join(',')!=='answer,groupId') return null;
