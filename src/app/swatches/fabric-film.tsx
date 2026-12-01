@@ -27,6 +27,11 @@ export default function FabricFilm({ variant, language, onExpanded }: { variant:
   const panel = useRef<HTMLDivElement>(null);
   const clip = useRef<HTMLVideoElement | null>(null);
   const registerClip = useCallback((element: HTMLVideoElement | null) => {
+    if (!element && clip.current) {
+      // Release an outstanding metadata/range request when switching the selected SKU.
+      clip.current.removeAttribute("src");
+      clip.current.load();
+    }
     clip.current = element;
     if (element) {
       element.defaultMuted = true;
@@ -36,7 +41,7 @@ export default function FabricFilm({ variant, language, onExpanded }: { variant:
   const hoverIntent = useRef<number | undefined>(undefined);
   const [visible, setVisible] = useState(false);
   const [enabled, setEnabled] = useState(false);
-  const [reduced, setReduced] = useState(true);
+  const [canAutoplay, setCanAutoplay] = useState(false);
   const [requested, setRequested] = useState<boolean | null>(null);
   const [playing, setPlaying] = useState(false);
   const [hasPlayed, setHasPlayed] = useState(false);
@@ -52,10 +57,17 @@ export default function FabricFilm({ variant, language, onExpanded }: { variant:
 
   useEffect(() => {
     const preference = matchMedia("(prefers-reduced-motion: reduce)");
-    function update() { setReduced(preference.matches); }
+    const connection = (navigator as Navigator & {
+      connection?: EventTarget & { saveData?: boolean };
+    }).connection;
+    function update() { setCanAutoplay(!preference.matches && !connection?.saveData); }
     update();
     preference.addEventListener("change", update);
-    return () => preference.removeEventListener("change", update);
+    connection?.addEventListener("change", update);
+    return () => {
+      preference.removeEventListener("change", update);
+      connection?.removeEventListener("change", update);
+    };
   }, []);
 
   useEffect(() => {
@@ -80,11 +92,26 @@ export default function FabricFilm({ variant, language, onExpanded }: { variant:
     return () => window.removeEventListener("keydown", escape);
   }, [expanded]);
 
-  const intendsPlay = requested ?? !reduced;
+  const intendsPlay = requested ?? canAutoplay;
 
   useEffect(() => {
-    if (visible && intendsPlay && !failed) setEnabled(true);
-  }, [visible, intendsPlay, failed]);
+    const target = panel.current;
+    if (!target || enabled || failed || !intendsPlay) return;
+    // Mount just this selected film ahead of a short scroll. The separate
+    // visibility observer still determines when its first frame can play.
+    let near = false;
+    const prepare = () => { if (near && !document.hidden) setEnabled(true); };
+    const observer = new IntersectionObserver(([entry]) => {
+      near = entry.isIntersecting;
+      prepare();
+    }, { rootMargin: "240px 0px" });
+    observer.observe(target);
+    document.addEventListener("visibilitychange", prepare);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", prepare);
+    };
+  }, [enabled, intendsPlay, failed]);
 
   useEffect(() => {
     const element = clip.current;
@@ -116,9 +143,8 @@ export default function FabricFilm({ variant, language, onExpanded }: { variant:
     onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false); }}>
     <div className={styles.anchor} ref={panel}>
     <div className={styles.frame}>
-      {visible && (!enabled || failed) && image && <Image src={image} alt="" unoptimized fill loading="eager" fetchPriority="low" decoding="async" sizes="(max-width: 480px) 80vw, 334px" />}
       {enabled && !failed && <video
-        ref={registerClip} src={video} poster={image || undefined} data-video-sku={sku} muted loop playsInline preload="metadata"
+        ref={registerClip} src={video} data-video-sku={sku} muted loop playsInline preload="metadata"
         onLoadedMetadata={({ currentTarget }) => {
           currentTarget.defaultPlaybackRate = .75;
           currentTarget.playbackRate = .75;
@@ -128,6 +154,7 @@ export default function FabricFilm({ variant, language, onExpanded }: { variant:
         onPlaying={() => { setPlaying(true); setHasPlayed(true); }}
         onPause={() => setPlaying(false)} onError={() => { setFailed(true); setHasPlayed(false); setPlaying(false); }}
         aria-label={`${t.title} · ${sku}`} />}
+      {visible && (!hasPlayed || failed) && image && <Image src={image} alt="" unoptimized fill loading="eager" fetchPriority="low" decoding="async" sizes="(max-width: 480px) 80vw, 334px" />}
       {hasPlayed && !failed && <Image src="/brand/yjtexlab-logo.png" alt="" width={405} height={200} unoptimized
         className={styles.watermark} data-film-watermark aria-hidden="true" draggable={false} />}
       {!failed && <div className={styles.controls}>
