@@ -78,3 +78,14 @@
   .stage { --panel-width: min(64%, 340px); }
   .stage :global(.swiper) { perspective: 820px; }
 }
+
+.photoError {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}

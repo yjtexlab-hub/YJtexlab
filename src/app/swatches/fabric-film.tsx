@@ -5,7 +5,8 @@ import { flushSync } from "react-dom";
 import Image from "next/image";
 import { Maximize2, Minimize2, Pause, Play } from "lucide-react";
 import type { Variant } from "./catalog";
-import type { Language } from "./language";
+import { swatchesText, type Language } from "./language";
+import { MediaPlaceholder } from "./media-placeholder";
 import styles from "./fabric-film.module.css";
 
 function playInline(element: HTMLVideoElement) {
@@ -40,6 +41,8 @@ export default function FabricFilm({ variant, language, onExpanded }: { variant:
   const [requested, setRequested] = useState<boolean | null>(null);
   const [playing, setPlaying] = useState(false);
   const [hasPlayed, setHasPlayed] = useState(false);
+  const [firstFrame, setFirstFrame] = useState(false);
+  const [posterState, setPosterState] = useState<"loading" | "ready" | "failed">("loading");
   const [failed, setFailed] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -146,12 +149,18 @@ export default function FabricFilm({ variant, language, onExpanded }: { variant:
           currentTarget.defaultMuted = true;
           currentTarget.muted = true;
         }}
+        onLoadedData={() => setFirstFrame(true)}
         onPlaying={() => { setPlaying(true); setHasPlayed(true); }}
         onPause={() => setPlaying(false)} onError={() => { setFailed(true); setHasPlayed(false); setPlaying(false); }}
         aria-label={`${t.title} · ${sku}`} />}
-      {visible && (!hasPlayed || failed) && image && <Image src={image} alt="" unoptimized fill loading="eager" fetchPriority="low" decoding="async" sizes="(max-width: 480px) 80vw, 334px" />}
+      {visible && !firstFrame && !hasPlayed && !failed && posterState !== "ready" &&
+        (enabled || (image && posterState === "loading")) && <MediaPlaceholder slot="film" />}
+      {visible && (!hasPlayed || failed) && image && <Image src={image} alt="" unoptimized fill loading="eager" fetchPriority="low" decoding="async" sizes="(max-width: 480px) 80vw, 334px"
+        onLoad={() => setPosterState("ready")} onError={() => setPosterState("failed")}
+        style={posterState === "failed" ? { visibility: "hidden" } : undefined} />}
       {hasPlayed && !failed && <Image src="/brand/yjtexlab-logo.png" alt="" width={405} height={200} unoptimized
         className={styles.watermark} data-film-watermark aria-hidden="true" draggable={false} />}
+      {failed && <span className={styles.unavailable}>{swatchesText(language)("videoUnavailable")}</span>}
       {!failed && <div className={styles.controls}>
         <button type="button" aria-label={playing ? t.pause : t.play} onClick={() => {
           if (playing) {

@@ -1,6 +1,7 @@
 "use client";
 
 import PosterLift from "./poster-lift";
+import { CatalogPlaceholder, MediaPlaceholder } from "./media-placeholder";
 import { readAccessCover } from "./access-cover";
 import { prepareCovers, resetPreparedCovers, preparedOriginal, splitViewport, prepareSplitRow } from "./prepared-cover";
 import dynamic from "next/dynamic";
@@ -16,9 +17,13 @@ import { colorName, countLabel, fabricName, languages, swatchesText, type Langua
 import styles from "./swatches.module.css";
 import { localizedFabricSpecs } from "./specifications";
 
-const SpecimenGrid = dynamic(() => import("./specimen-grid"));
-const FabricFilm = dynamic(() => import("./fabric-film"));
-const ColorGallery = dynamic(() => import("./color-gallery"));
+const SpecimenGrid = dynamic(() => import("./specimen-grid"), { loading: () => <CatalogPlaceholder /> });
+const FabricFilm = dynamic(() => import("./fabric-film"), {
+  loading: () => <div className={styles.pendingFilm} aria-hidden="true"><span><MediaPlaceholder slot="film" /></span></div>,
+});
+const ColorGallery = dynamic(() => import("./color-gallery"), {
+  loading: () => <div className={styles.pendingGallery} aria-hidden="true"><span><MediaPlaceholder slot="detail" /></span></div>,
+});
 const api = "/api/swatches";
 const email = businessContact.email;
 type TextKey = Parameters<ReturnType<typeof swatchesText>>[0];
@@ -327,7 +332,7 @@ export default function Swatches({ enablePosters = false }: { enablePosters?: bo
     </div>
     {!pattern && <p className={styles.rollStockNote}>{t("rollStockNote")}</p>}
     {stockError && <p className={styles.error} role="status">{t(stockError)} <button type="button" onClick={() => void loadCatalog()}>{t("retry")}</button></p>}
-    {!catalog && !stockError && <p role="status">{t("stockLoading")}</p>}
+    {!catalog && !stockError && <CatalogPlaceholder status={t("stockLoading")} />}
 
     {pattern && variant ? <><motion.article className={styles.detail} data-original-film={variant.video ? "" : undefined} style={{ "--film-progress": filmProgress } as MotionStyle}>
       <div className={styles.detailMedia} data-with-film={variant.video ? "" : undefined}>

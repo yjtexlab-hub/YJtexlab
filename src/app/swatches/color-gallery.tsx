@@ -13,12 +13,31 @@ import { colorName, swatchesText, type Language } from "./language";
 import { chip } from "./swatch-color";
 import styles from "./color-gallery.module.css";
 import FoldCorner from "./fold-corner";
+import { MediaPlaceholder } from "./media-placeholder";
 import { validFoldSku } from "./fold-surface";
 import shared from "./swatches.module.css";
 
 const wrap = (index: number, count: number) => ((index % count) + count) % count;
 const modules = [EffectCoverflow];
 const coverflow = { rotate: 49, stretch: "23%", depth: 170, modifier: 1, slideShadows: false } as const;
+
+function GalleryPhoto({ src, centered, label, errorLabel, onPreviewError }: {
+  src: string; centered: boolean; label: string; errorLabel: string; onPreviewError?: () => void;
+}) {
+  // A slot belongs to one SKU. A decoded side preview can stay on screen while its original arrives.
+  const [painted, setPainted] = useState(false);
+  const [failedSrc, setFailedSrc] = useState("");
+  const failed = failedSrc === src;
+  return <>
+    {centered && !painted && !failed && <MediaPlaceholder slot="detail" />}
+    <Image src={src} alt={centered ? label : ""} fill unoptimized loading="eager"
+      fetchPriority={centered ? "high" : "low"} decoding="async" draggable={false} referrerPolicy="no-referrer"
+      style={failed ? { visibility: "hidden" } : undefined}
+      onLoad={() => setPainted(true)}
+      onError={() => { setFailedSrc(src); onPreviewError?.(); }} />
+    {centered && failed && <span className={styles.photoError}>{errorLabel}</span>}
+  </>;
+}
 
 export default function ColorGallery({
   variants, active, onSelect, language, sampleImages,
@@ -161,9 +180,9 @@ export default function ColorGallery({
               ? variant.listThumb : undefined;
             return <SwiperSlide key={`${slot}-${variant.sku}`} className={styles.panel}
               data-panel-sku={variant.sku} data-panel-position={direction}>
-              {Math.abs(relative) <= 2 && variant.image && <Image src={preview ?? variant.image} alt={direction === "center" ? colorLabel(variant) : ""}
-                fill unoptimized loading="eager" fetchPriority={relative === 0 ? "high" : "low"} decoding="async" draggable={false} referrerPolicy="no-referrer"
-                onError={preview ? () => keepFullSize(variant.sku) : undefined} />}
+              {Math.abs(relative) <= 2 && variant.image && <GalleryPhoto
+                src={preview ?? variant.image} centered={relative === 0} label={colorLabel(variant)}
+                errorLabel={t("photoUnavailable")} onPreviewError={preview ? () => keepFullSize(variant.sku) : undefined} />}
               {direction === "center" && variant.sku === currentSku && validFoldSku(variant.sku) && variant.image && variant.reverse &&
                 <FoldCorner sku={variant.sku} frontSrc={variant.image} reverseSrc={variant.reverse} introAvailable={introAvailable} markIntroSeen={markIntroSeen}
                   label={t("reverse").replace("{sku}", variant.sku)} />}

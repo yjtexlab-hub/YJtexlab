@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { MediaPlaceholder } from "./media-placeholder";
 import { firstRowCanary, matchesCover, PreparedCover } from "./prepared-cover";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -46,8 +47,8 @@ function observePhoto(node: Element, load: () => void) {
   };
 }
 
-function SpecimenPhoto({ variant, variants, hero, cycle, index, manualSku, groupName, onShown, warmBehindWelcome, warmedCover, onCoverReady }: {
-  variant: Variant; variants: Variant[]; hero: boolean; cycle: boolean; index: number; manualSku?: string; groupName: string; onShown: (group: string, sku: string) => void;
+function SpecimenPhoto({ photoError, variant, variants, hero, cycle, index, manualSku, groupName, onShown, warmBehindWelcome, warmedCover, onCoverReady }: {
+  photoError: string; variant: Variant; variants: Variant[]; hero: boolean; cycle: boolean; index: number; manualSku?: string; groupName: string; onShown: (group: string, sku: string) => void;
   warmBehindWelcome: boolean; warmedCover: boolean; onCoverReady?: () => void;
 }) {
   const frame = useRef<HTMLSpanElement>(null);
@@ -139,8 +140,9 @@ function SpecimenPhoto({ variant, variants, hero, cycle, index, manualSku, group
   }, [canRender, canUseThumb]);
   const accent = loaded[shown];
   return <span ref={frame} className={styles.mainSpecimenPhoto} data-rendered-sku={shown} data-painted-sku={accent ? shown : undefined}>
+    {!accent && variant.image && !failed.includes(shown) && <MediaPlaceholder slot="card" />}
     <span className={styles.unpaintedCover}>
-      {failed.includes(shown) && <span className={styles.specimenPhotoError}>사진 로드 오류</span>}
+      {failed.includes(shown) && <span className={styles.specimenPhotoError}>{photoError}</span>}
     </span>
     {canRender && choices.filter((v) => v.image && requested.includes(v.sku)).map((entry) => {
       const thumbnail = canUseThumb && !!entry.listThumb && !thumbFailures.includes(entry.sku);
@@ -413,7 +415,7 @@ export default function SpecimenGrid({ patterns, language, query, onQuery, onOpe
             onPointerCancel={() => window.clearTimeout(openTimer.current)}>
             <button type="button" className={styles.mainSpecimenButton} onClick={(event) => open(group, displayedVariant(event.currentTarget, representative, group))}
               aria-pressed={editor ? selected : undefined} aria-label={`${title} · ${group.name}`}>
-              <SpecimenPhoto key={representative.image ?? representative.sku} variant={representative} variants={group.variants} hero={!editor && !search && index === 0} cycle={!warmBehindWelcome && !editor && !search && !reducedMotion && !cyclePaused && group.variants.length > 3} index={index}
+              <SpecimenPhoto key={representative.image ?? representative.sku} photoError={t("photoUnavailable")} variant={representative} variants={group.variants} hero={!editor && !search && index === 0} cycle={!warmBehindWelcome && !editor && !search && !reducedMotion && !cyclePaused && group.variants.length > 3} index={index}
                 manualSku={manual[group.name]} groupName={group.name} onShown={updateShown}
                 warmBehindWelcome={warmBehindWelcome} warmedCover={Boolean(representative.image && warmedCovers.has(representative.image))}
                 onCoverReady={onFirstCoverReady} />

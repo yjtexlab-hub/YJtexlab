@@ -59,6 +59,8 @@ const strings = {
   requestQuote: ["견적 요청하기", "Request a quote", "索取报价", "見積もりを依頼する"],
   inquire: ["구매 문의 보내기", "Send purchase inquiry", "提交采购询价", "購入について問い合わせる"],
   previewMail: ["미리보기에서는 문의 메일을 보내지 않습니다.", "Email sending is disabled in this preview.", "此预览不会发送询价邮件。", "プレビューではお問い合わせメールは送信されません。"],
+  photoUnavailable: ["사진을 불러올 수 없습니다.", "Photo unavailable.", "图片暂时无法加载。", "画像を読み込めません。"],
+  videoUnavailable: ["영상을 재생할 수 없습니다.", "Video unavailable.", "视频暂时无法播放。", "動画を再生できません。"],
   previewPhoto: ["사진은 미리보기용입니다.", "Photos are for preview only.", "图片仅供预览。", "写真はプレビュー用です。"],
   inquiryUnavailable: ["지금은 문의를 보낼 수 없습니다. 잠시 후 다시 시도해 주세요.", "The inquiry could not be sent. Please try again shortly.", "暂时无法提交询价，请稍后重试。", "お問い合わせを送信できませんでした。しばらくしてから再度お試しください。"],
   gallery: ["색상 갤러리", "Color gallery", "配色图库", "カラーギャラリー"],

@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import s from "./poster-lift.module.css";
+import { MediaPlaceholder } from "./media-placeholder";
 
 export default function PosterLift({ sku }: { sku: string }) {
   const panel = useRef<HTMLElement>(null);
   const [phase, setPhase] = useState({ ready: false, moving: false });
   const [near, setNear] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     let ready = false;
     const sync = () => {
@@ -35,11 +37,12 @@ export default function PosterLift({ sku }: { sku: string }) {
   return <>
     <section ref={panel} className={s.panel} data-poster-lift-panel data-revealed={phase.moving || undefined}
       aria-label={`${sku} material poster`} aria-hidden={phase.moving ? undefined : true}>
+      {near && !loaded && phase.moving && <span className={s.placeholder}><MediaPlaceholder slot="poster" /></span>}
       {near && (
         // Asset intentionally never routed through public image optimization.
         // eslint-disable-next-line @next/next/no-img-element
         <img src={`/api/swatches/poster?sku=${encodeURIComponent(sku)}`} alt={`${sku} fabric, palette and optical detail`}
-          decoding="async" onError={() => setFailed(true)} />
+          decoding="async" onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
       )}
     </section>
     {phase.ready && !phase.moving && <button type="button" className={s.pull} onClick={move}><span>↑ Scroll up</span><i aria-hidden="true" /></button>}

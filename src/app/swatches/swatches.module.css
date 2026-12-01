@@ -385,3 +385,38 @@
 
 .unpaintedCover { position:absolute; inset:auto 0 0; }
 .paintedAccent { position:absolute; inset:auto 0 0; height:3px; z-index:2; pointer-events:none; }
+
+/* Match the saved exhibition's first row until its authorized layout arrives. */
+.pendingCollection {
+  --layout-columns: 5;
+  --layout-column-gap: 22px;
+  --layout-row-gap: 54px;
+}
+.pendingLabel {
+  display: block;
+  height: 6px;
+  width: 32%;
+  margin-block: 6px;
+  background: #ededed;
+}
+.mediaPlaceholder {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+  background: linear-gradient(115deg, #f0f0f0, #f7f7f7 58%, #f2f2f2);
+}
+
+.pendingFilm { min-width: 0; padding-top: 5px; }
+.pendingFilm > span { display: block; position: relative; aspect-ratio: 9 / 16; }
+.pendingGallery { min-width: 0; padding-block: 4px; }
+.pendingGallery > span {
+  display: block;
+  position: relative;
+  width: min(64%, 390px);
+  margin-inline: auto;
+  aspect-ratio: 3 / 4;
+}
+@media (max-width: 700px) {
+  .pendingGallery > span { width: min(64%, 340px); }
+}

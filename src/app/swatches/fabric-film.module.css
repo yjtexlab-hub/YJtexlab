@@ -2,7 +2,7 @@
 .section { min-width:0; position:relative; padding-top:5px; }
 .anchor { width:100%; aspect-ratio:9 / 16; position:relative; }
 .frame {
-  position:absolute; top:0; right:0; width:100%; aspect-ratio:9 / 16; background:#f0eeeb;
+  position:absolute; top:0; right:0; width:100%; aspect-ratio:9 / 16; background:#fff;
   border:1px solid rgb(0 0 0 / .08);
   transform-origin: top right;
   transition: width 260ms cubic-bezier(.2,.75,.25,1), height 260ms cubic-bezier(.2,.75,.25,1), left 260ms cubic-bezier(.2,.75,.25,1), box-shadow 260ms ease;
@@ -41,3 +41,5 @@
   object-fit:contain; opacity:.17; pointer-events:none; user-select:none; z-index:1;
 }
 .controls { z-index:2; }
+
+.unavailable { position:absolute; bottom:0; inset-inline:0; padding:6px; text-align:center; font-size:11px; color:#555; background:rgb(255 255 255 / .92); }

@@ -6,3 +6,6 @@
 .pull i{height:4px;width:86px;background:currentColor;border-radius:99px}
 @keyframes appear{from{opacity:0;transform:translate(-50%,10px)}}
 @media(prefers-reduced-motion:reduce){.pull{animation:none}}
+
+.placeholder, .panel img { grid-area:1 / 1; }
+.placeholder { position:relative; width:min(100%,1060px,104svh); aspect-ratio:1.73; }
