@@ -1,3 +1,5 @@
+import { Duplex } from "node:stream";
+import { constants, createGzip } from "node:zlib";
 import { NextResponse, type NextRequest } from "next/server";
 import { customerWelcomeName } from "@/app/swatches/welcome-name";
 import { customerCode } from "@/app/swatches/customer-code";
@@ -49,7 +51,12 @@ export async function POST(request: NextRequest) {
     if (line && (!catalog || Buffer.byteLength(line) <= 512 * 1024)) {
       const gzip = Boolean(catalog && /(?:^|,)[ ]*gzip[ ]*(?:,|$)/i.test(request.headers.get("accept-encoding") ?? ""));
       const stream = leadStream(metadata, line);
-      response = new NextResponse(gzip ? stream.pipeThrough(new CompressionStream("gzip")) : stream, { headers: {
+      // Flush the catalog even when its compressed size is smaller than the zlib buffer.
+      // A slow first photo must not postpone metadata, the grid or the other cover requests.
+      const body = gzip
+        ? stream.pipeThrough(Duplex.toWeb(createGzip({ level: 1, flush: constants.Z_SYNC_FLUSH })) as ReadableWritablePair<Uint8Array, Uint8Array>)
+        : stream;
+      response = new NextResponse(body, { headers: {
         "Content-Type": "application/x-swatch-cover",
         ...(gzip && { "Content-Encoding": "gzip", "Vary": "Accept-Encoding" }),
         "Cache-Control": "private, no-store, no-transform", "CDN-Cache-Control": "no-store",

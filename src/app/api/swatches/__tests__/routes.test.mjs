@@ -1243,6 +1243,49 @@ test("tail checks the session before reads and never requests the lead", async (
   assert.equal(await data.get(urls[4]).text(), "S5");
 });
 
+test("compressed initial catalog arrives while protected cover bytes are pending, with a fresh visit and no fallback GET", async () => {
+  class StreamResponse extends Response { cookies = new Map(); }
+  let deliver;
+  const pending = new Promise(resolve => { deliver = resolve; });
+  const cover = load("src/app/api/swatches/first-row/lead.ts", {
+    "../design/drive-list-thumbnails": {}, "../design/photos": { swatchPhotoResponse: () => pending },
+  });
+  const src = "/api/swatches/photo?sku=S85&v=1";
+  const projection = { canViewPrices: false, patterns: [{ name: "원단".repeat(1500) }] };
+  const { POST } = load("src/app/api/swatches/access/route.ts", {
+    "next/server": { NextResponse: StreamResponse },
+    "@/app/swatches/customer-code": codes,
+    "../session": fixtureSession,
+    "../first-row/plan": { rowImages: async () => [src] },
+    "../first-row/lead": cover,
+    "../catalog/data": { readCatalogData: async () => [], projectCatalog: async () => projection },
+    "../sheets": { readCompanies: async () => [{ code: "0358", name: "Demo" }], logAccess: async () => {} },
+    "./attempt-guard": attemptGuard,
+  });
+  const req = request({ code: "0358" });
+  req.headers.set("X-Swatches-Initial-Catalog", "1");
+  req.headers.set("accept", "application/x-swatch-cover");
+  req.headers.set("accept-encoding", "gzip, deflate, br");
+  const response = await POST(req);
+  assert.equal(response.headers.get("content-encoding"), "gzip");
+  const decoded = response.body.pipeThrough(new DecompressionStream("gzip"));
+  const client = load("src/app/swatches/access-cover.ts");
+  let deadline;
+  try {
+    const { result, image } = await Promise.race([
+      client.readAccessCover(new Response(decoded), 512 * 1024),
+      new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("Catalog blocked on media")), 2000); }),
+    ]);
+    assert.equal(result.catalog.patterns[0].name, projection.patterns[0].name);
+    assert.equal(result.visitKey, fixtureSession.visitKey(response.cookies.get("yj_swatches")));
+    deliver(new Response("abc", { headers: { "Content-Length": "3", "Content-Type": "image/webp" } }));
+    assert.equal(await (await image).text(), "abc");
+  } finally {
+    clearTimeout(deadline);
+    deliver(new Response(null, { status: 503 }));
+  }
+});
+
 test("split access emits visit binding only after successful fresh CRM check and synchronous audit", async () => {
   for (const auditSucceeds of [true, false]) for (const planMode of ["stream", "empty", "unavailable"]) {
     const calls = [];
