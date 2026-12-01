@@ -37,6 +37,11 @@ export default function ColorGallery({
   const stage = useRef<HTMLDivElement>(null);
   const resizeCorrecting = useRef(false);
   const currentSku = variants[active]?.sku;
+  const [fullSizeSkus, setFullSizeSkus] = useState(() => new Set(currentSku ? [currentSku] : []));
+  const keepFullSize = useCallback((sku: string) => {
+    setFullSizeSkus(previous => previous.has(sku) ? previous : new Set(previous).add(sku));
+  }, []);
+  useEffect(() => { if (currentSku) keepFullSize(currentSku); }, [currentSku, keepFullSize]);
   // Per detail visit, not per colour: navigating before a meaningful reveal
   // transfers the unspent intro to the newly centered, authenticated pair.
   const introSeen = useRef(false);
@@ -150,10 +155,15 @@ export default function ColorGallery({
           {slots.map((variant, slot) => {
             const relative = slot - center;
             const direction = relative === 0 ? "center" : relative === -1 ? "left" : relative === 1 ? "right" : undefined;
+            // The centered fabric always needs the approved original. Use a small
+            // preview on its angled neighbours unless the original is already in hand.
+            const preview = relative !== 0 && !fullSizeSkus.has(variant.sku) && !variant.image?.startsWith("blob:")
+              ? variant.listThumb : undefined;
             return <SwiperSlide key={`${slot}-${variant.sku}`} className={styles.panel}
               data-panel-sku={variant.sku} data-panel-position={direction}>
-              {Math.abs(relative) <= 2 && variant.image && <Image src={variant.image} alt={direction === "center" ? colorLabel(variant) : ""}
-                fill unoptimized loading="eager" fetchPriority={relative === 0 ? "high" : "low"} decoding="async" draggable={false} referrerPolicy="no-referrer" />}
+              {Math.abs(relative) <= 2 && variant.image && <Image src={preview ?? variant.image} alt={direction === "center" ? colorLabel(variant) : ""}
+                fill unoptimized loading="eager" fetchPriority={relative === 0 ? "high" : "low"} decoding="async" draggable={false} referrerPolicy="no-referrer"
+                onError={preview ? () => keepFullSize(variant.sku) : undefined} />}
               {direction === "center" && variant.sku === currentSku && validFoldSku(variant.sku) && variant.image && variant.reverse &&
                 <FoldCorner sku={variant.sku} frontSrc={variant.image} reverseSrc={variant.reverse} introAvailable={introAvailable} markIntroSeen={markIntroSeen}
                   label={t("reverse").replace("{sku}", variant.sku)} />}
