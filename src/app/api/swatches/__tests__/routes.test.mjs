@@ -1461,6 +1461,44 @@ test("uploaded list images stay authenticated and paired with the correct full p
   }
 });
 
+test("tall uploads preserve their aspect ratio for the full photo, stored thumbnail and regenerated thumbnail", async () => {
+  const fs = require("node:fs/promises"), sharp = require("sharp");
+  const folder = mkdtempSync(join(tmpdir(), "yj-photo-tall-"));
+  const previous = env.SWATCHES_PHOTO_DIRECTORY;
+  env.SWATCHES_PHOTO_DIRECTORY = folder;
+  try {
+    const photos = load("src/app/api/swatches/design/photos.ts", {
+      sharp: { default: sharp }, "./media": {}, "./reverse-textures": {},
+    });
+    const route = load("src/app/api/swatches/design/photo/route.ts", {
+      sharp: { default: sharp }, "../photos": photos, "../../sheets": { catalogHasSku: async () => true },
+      "../auth": { hasDesignSession: () => true },
+      "../../session": { sameOrigin: () => true, json: (body, status) => Response.json(body, { status }) },
+    });
+    const source = await sharp({ create: { width: 400, height: 18000, channels: 3, background: "navy" } }).png().toBuffer();
+    const request = path => ({ nextUrl: new URL(path, origin), headers: new Headers() });
+    const response = await route.POST({ ...request("/?sku=S1"), arrayBuffer: async () => source });
+    assert.equal(response.status, 200);
+    const { image, listThumb } = await response.json();
+    const checkDimensions = async url => {
+      const result = await route.GET(request(url));
+      assert.equal(result.status, 200);
+      const { width, height } = await sharp(Buffer.from(await result.arrayBuffer())).metadata();
+      assert.deepEqual([width, height], [53, 2400]);
+    };
+    await checkDimensions(image);
+    await checkDimensions(listThumb);
+    const cached = (await fs.readdir(folder)).find(name => name.endsWith(".list"));
+    await fs.unlink(join(folder, cached));
+    await checkDimensions(listThumb);
+    assert.equal((await fs.readdir(folder)).length, 2);
+  } finally {
+    if (previous === undefined) delete env.SWATCHES_PHOTO_DIRECTORY;
+    else env.SWATCHES_PHOTO_DIRECTORY = previous;
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+});
+
 test("photo SKU lookup reads only SKU and group and supports reordered columns without loading rolls", async () => {
   let reordered = false;
   const values = {

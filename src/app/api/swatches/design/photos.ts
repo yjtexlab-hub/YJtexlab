@@ -10,7 +10,8 @@ const localLayout = process.env.SWATCHES_LAYOUT_FILE;
 const directory = process.env.SWATCHES_PHOTO_DIRECTORY || (localLayout ? `${localLayout}.photos` : undefined);
 
 export const photoStorageAvailable = Boolean(directory);
-export const uploadedThumbnailWidth = 768;
+export const uploadedPhotoBounds = { width: 1800, height: 2400, fit: "inside", withoutEnlargement: true } as const;
+export const uploadedThumbnailBounds = { ...uploadedPhotoBounds, width: 768 } as const;
 
 function photoName(sku: string) {
   return `${createHash("sha256").update(sku).digest("hex")}.webp`;
@@ -29,7 +30,7 @@ export function swatchPhotoUrl(sku: string, admin: boolean, version: number | st
 
 export function uploadedPhotoUrls(sku: string, admin: boolean, version: string) {
   const image = swatchPhotoUrl(sku, admin, version);
-  return { image, listThumb: image + "&size=list", listThumbWidth: uploadedThumbnailWidth };
+  return { image, listThumb: image + "&size=list", listThumbWidth: uploadedThumbnailBounds.width };
 }
 
 export async function withSwatchPhotos(patterns: Pattern[], admin: boolean): Promise<Pattern[]> {
@@ -109,7 +110,7 @@ export async function swatchPhotoResponse(sku: string | null, listVersion?: stri
           // Legacy uploads and concurrent replacements can leave a missing/stale derivative.
           // Read through the same open handle used to identify the version.
           const { default: sharp } = await import("sharp");
-          image = await sharp(await file.readFile()).resize({ width: uploadedThumbnailWidth, withoutEnlargement: true })
+          image = await sharp(await file.readFile()).resize(uploadedThumbnailBounds)
             .webp({ quality: 82 }).toBuffer();
           await cacheThumbnail(target, version, image).catch(() => undefined);
         }

@@ -3,7 +3,7 @@ import sharp from "sharp";
 import { json, sameOrigin } from "../../session";
 import { catalogHasSku } from "../../sheets";
 import { hasDesignSession } from "../auth";
-import { photoStorageAvailable, swatchPhotoResponse, uploadedPhotoUrls, uploadedThumbnailWidth, writeSwatchPhoto } from "../photos";
+import { photoStorageAvailable, swatchPhotoResponse, uploadedPhotoBounds, uploadedPhotoUrls, uploadedThumbnailBounds, writeSwatchPhoto } from "../photos";
 
 const maxBytes = 20 * 1024 * 1024;
 const formats = new Set(["jpeg", "png", "webp", "heif"]);
@@ -39,9 +39,9 @@ export async function POST(request: NextRequest) {
     const { format } = await pipeline.metadata();
     if (!format || !formats.has(format)) throw new Error("Unsupported image type");
     [photo, thumbnail] = await Promise.all([
-      pipeline.clone().rotate().resize({ width: 1800, height: 2400, fit: "inside", withoutEnlargement: true })
+      pipeline.clone().rotate().resize(uploadedPhotoBounds)
         .webp({ quality: 88 }).toBuffer(),
-      pipeline.rotate().resize({ width: uploadedThumbnailWidth, withoutEnlargement: true })
+      pipeline.rotate().resize(uploadedThumbnailBounds)
         .webp({ quality: 82 }).toBuffer(),
     ]);
   } catch {
