@@ -1,5 +1,5 @@
 import { type NextRequest } from "next/server";
-import { authenticate, scheduleHash } from "../core.mjs";
+import { authenticate, isRevokedSurveySession, scheduleHash } from "../core.mjs";
 import { readYarnGroups } from "../catalog";
 import { swatchPhotoResponse } from "../../swatches/design/photos";
 
@@ -11,6 +11,7 @@ const blank = (status: number) => new Response(null, {
 export async function GET(request: NextRequest) {
   const grant = authenticate(process.env.SWATCH_YARN_SURVEY_PUBLIC_KEY, request.headers.get("authorization"));
   if (!grant) return blank(401);
+  if (isRevokedSurveySession(grant,process.env.SWATCH_YARN_SURVEY_REVOKED_SESSION_IDS)) return blank(410);
   if (process.env.SWATCH_YARN_SURVEY_ENABLED !== "true") return blank(503);
   const sku = request.nextUrl.searchParams.get("sku") ?? "";
   if (!/^[TS]\d{1,3}$/.test(sku)) return blank(404);
