@@ -27,11 +27,6 @@ export default function FabricFilm({ variant, language, onExpanded }: { variant:
   const panel = useRef<HTMLDivElement>(null);
   const clip = useRef<HTMLVideoElement | null>(null);
   const registerClip = useCallback((element: HTMLVideoElement | null) => {
-    if (!element && clip.current) {
-      // Release an outstanding metadata/range request when switching the selected SKU.
-      clip.current.removeAttribute("src");
-      clip.current.load();
-    }
     clip.current = element;
     if (element) {
       element.defaultMuted = true;
