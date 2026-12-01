@@ -1246,9 +1246,14 @@ test("tail checks the session before reads and never requests the lead", async (
 test("compressed initial catalog arrives while protected cover bytes are pending, with a fresh visit and no fallback GET", async () => {
   class StreamResponse extends Response { cookies = new Map(); }
   let deliver;
+  let finishInventory;
+  let finishAudit;
+  const inventory = new Promise(resolve => { finishInventory = resolve; });
+  const audit = new Promise(resolve => { finishAudit = resolve; });
+  let reads = 0;
   const pending = new Promise(resolve => { deliver = resolve; });
   const cover = load("src/app/api/swatches/first-row/lead.ts", {
-    "../design/drive-list-thumbnails": {}, "../design/photos": { swatchPhotoResponse: () => pending },
+    "../design/drive-list-thumbnails": {}, "../design/photos": { swatchPhotoResponse: () => { reads++; return pending; } },
   });
   const src = "/api/swatches/photo?sku=S85&v=1";
   const projection = { canViewPrices: false, patterns: [{ name: "원단".repeat(1500) }] };
@@ -1258,15 +1263,22 @@ test("compressed initial catalog arrives while protected cover bytes are pending
     "../session": fixtureSession,
     "../first-row/plan": { rowImages: async () => [src] },
     "../first-row/lead": cover,
-    "../catalog/data": { readCatalogData: async () => [], projectCatalog: async () => projection },
-    "../sheets": { readCompanies: async () => [{ code: "0358", name: "Demo" }], logAccess: async () => {} },
+    "../catalog/data": { readCatalogData: () => inventory, projectCatalog: async () => projection },
+    "../sheets": { readCompanies: async () => [{ code: "0358", name: "Demo" }], logAccess: () => audit },
     "./attempt-guard": attemptGuard,
   });
   const req = request({ code: "0358" });
   req.headers.set("X-Swatches-Initial-Catalog", "1");
   req.headers.set("accept", "application/x-swatch-cover");
   req.headers.set("accept-encoding", "gzip, deflate, br");
-  const response = await POST(req);
+  const entering = POST(req);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 0, "await the access log before starting private media");
+  finishAudit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1, "the first photo must start while the inventory is still pending");
+  finishInventory([]);
+  const response = await entering;
   assert.equal(response.headers.has("content-encoding"), false);
   const client = load("src/app/swatches/access-cover.ts");
   let deadline;
@@ -1279,6 +1291,7 @@ test("compressed initial catalog arrives while protected cover bytes are pending
     assert.equal(result.visitKey, fixtureSession.visitKey(response.cookies.get("yj_swatches")));
     deliver(new Response("abc", { headers: { "Content-Length": "3", "Content-Type": "image/webp" } }));
     assert.equal(await (await image).text(), "abc");
+    assert.equal(reads, 1);
   } finally {
     clearTimeout(deadline);
     deliver(new Response(null, { status: 503 }));

@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { customerWelcomeName } from "@/app/swatches/welcome-name";
 import { customerCode } from "@/app/swatches/customer-code";
 import { readCatalogData, projectCatalog } from "../catalog/data";
-import { leadStream } from "../first-row/lead";
+import { coverResponse, leadStream } from "../first-row/lead";
 import { rowImages } from "../first-row/plan";
 import { logAccess, readCompanies } from "../sheets";
 import { cookieName, createFingerprintSession, createSession, equal, json, sameOrigin, sessionSeconds, visitKey } from "../session";
@@ -36,14 +36,20 @@ export async function POST(request: NextRequest) {
     // A catalog sent in this response belongs to the document that submitted the
     // code. The authenticated GET still checks its cookie, visit key and live CRM row.
     const withCatalog = request.headers.get("X-Swatches-Initial-Catalog") === "1";
-    const [, catalog] = await Promise.all([
-      logAccess(company, campaign),
+    const verifiedRow = logAccess(company, campaign).then(async () => {
+      const images = request.headers.get("accept") === "application/x-swatch-cover"
+        ? await rowImages(request.nextUrl.searchParams).catch(() => []) : [];
+      // Only a logged visit can start the private read. Its first cover and the
+      // fresh inventory can now arrive independently from their providers.
+      const cover = withCatalog && images.length ? coverResponse(images[0]).catch(() => undefined) : undefined;
+      return { images, cover };
+    });
+    const [{ images, cover }, catalog] = await Promise.all([
+      verifiedRow,
       withCatalog ? readCatalogData().then(data => projectCatalog(data, company.canViewPrices)).catch(() => undefined) : undefined,
     ]);
     const key = visitKey(token);
     const welcomeName = customerWelcomeName(company.name);
-    const images = request.headers.get("accept") === "application/x-swatch-cover"
-      ? await rowImages(request.nextUrl.searchParams).catch(() => []) : [];
     const metadata = { welcomeName, visitKey: key, images };
     let line = "";
     if (images.length) {
@@ -57,13 +63,15 @@ export async function POST(request: NextRequest) {
     }
     let response;
     if (line && Buffer.byteLength(line) <= 512 * 1024) {
-      response = new NextResponse(leadStream(metadata, line), { headers: {
+      response = new NextResponse(leadStream(metadata, line, cover), { headers: {
         "Content-Type": "application/x-swatch-cover",
         "Cache-Control": "private, no-store, no-transform", "CDN-Cache-Control": "no-store",
         "Vercel-CDN-Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow",
       } });
     } else {
+      // The unframed fallback cannot use an already-started image.
+      if (cover) void cover.then(result => result?.body?.cancel()).catch(() => undefined);
       response = json({ ok: true, visitKey: key, welcomeName, ...(catalog && { catalog }) });
     }
     response.cookies.set(cookieName, token, {

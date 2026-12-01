@@ -17,7 +17,11 @@ export function imageSize(response: Response) {
 
 // First line confirms access. The second line gives the exact length of the
 // independently verified lead, followed by its bytes. Neither waits for the tail.
-export function leadStream(metadata: { welcomeName: string; visitKey: string; images: string[] }, line = JSON.stringify(metadata)) {
+export function leadStream(
+  metadata: { welcomeName: string; visitKey: string; images: string[] },
+  line = JSON.stringify(metadata),
+  cover: Promise<Response | undefined> = coverResponse(metadata.images[0]),
+) {
   const encoder = new TextEncoder();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let canceled = false;
@@ -25,7 +29,8 @@ export function leadStream(metadata: { welcomeName: string; visitKey: string; im
     async start(controller) {
       controller.enqueue(encoder.encode(line + "\n"));
       try {
-        const response = await coverResponse(metadata.images[0]);
+        const response = await cover;
+        if (!response) return;
         reader = response.body?.getReader();
         const size = imageSize(response);
         if (canceled || !reader || !size) return;
