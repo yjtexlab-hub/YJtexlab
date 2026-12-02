@@ -1,3 +1,4 @@
+import { publicSwatchPatterns } from "../visibility-hold";
 import { type NextRequest } from "next/server";
 import { lineTotal, money, selectRolls, yardage, type CartLine } from "@/app/swatches/catalog";
 import { readCatalog, recordInquiry } from "../sheets";
@@ -44,7 +45,7 @@ export async function POST(request: NextRequest) {
     company = await readActiveCompany(request);
     if (!company) return json({ error: "고객 코드를 다시 입력해 주세요." }, 401);
     const catalog = await readCatalog();
-    const available = selectRolls(catalog.patterns);
+    const available = selectRolls(publicSwatchPatterns(catalog.patterns));
     lines = [];
     for (const item of selections) {
       const live = available.get(item.id);

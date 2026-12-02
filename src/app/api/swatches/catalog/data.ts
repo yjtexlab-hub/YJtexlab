@@ -1,3 +1,4 @@
+import { isHeldSwatchSku, publicSwatchPatterns } from "../visibility-hold";
 import { readCatalog } from "../sheets";
 import { readSwatchesLayout } from "../design/store";
 import { withSwatchPhotos } from "../design/photos";
@@ -9,7 +10,8 @@ export function readCatalogData() {
 }
 
 export async function projectCatalog([catalog, layout]: Awaited<ReturnType<typeof readCatalogData>>, canViewPrices: boolean) {
-  const patterns = await withSwatchPhotos(catalog.patterns, false).catch(() => catalog.patterns);
+  const visible = publicSwatchPatterns(catalog.patterns);
+  const patterns = await withSwatchPhotos(visible, false).catch(() => visible);
   const withThumbnails = patterns.map(pattern => ({
     ...pattern,
     variants: pattern.variants.map(variant => ({
@@ -17,5 +19,9 @@ export async function projectCatalog([catalog, layout]: Awaited<ReturnType<typeo
       listThumb: variant.listThumb ?? listThumbnailUrl(variant.sku, variant.image),
     })),
   }));
-  return { updatedAt: catalog.updatedAt, canViewPrices, layout, patterns: customerPatterns(withThumbnails, canViewPrices) };
+  const publicLayout = layout && {
+    ...layout,
+    covers: Object.fromEntries(Object.entries(layout.covers).filter(([, sku]) => !isHeldSwatchSku(sku))),
+  };
+  return { updatedAt: catalog.updatedAt, canViewPrices, layout: publicLayout, patterns: customerPatterns(withThumbnails, canViewPrices) };
 }

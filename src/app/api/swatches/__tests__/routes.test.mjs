@@ -31,6 +31,7 @@ function load(file, dependencies = {}, testFetch = fetch, testClock = performanc
       ? dependencies[name]
       : (name === "./data" && file.endsWith("/catalog/route.ts")) || name === "../catalog/data"
         ? load("src/app/api/swatches/catalog/data.ts", dependencies, testFetch, testClock)
+      : name === "../visibility-hold" ? visibilityHold
       : name === "@/lib/web-inquiry-slack" ? {scheduleConfirmedWebInquirySlack() {}}
       : name === "@/app/swatches/welcome-name" ? load("src/app/swatches/welcome-name.ts")
       : /^(?:\.\/|\.\.\/)google-credentials$/.test(name) ? googleCredentials : require(name),
@@ -42,6 +43,7 @@ function load(file, dependencies = {}, testFetch = fetch, testClock = performanc
   return exports;
 }
 
+const visibilityHold = load("src/app/api/swatches/visibility-hold.ts");
 const googleCredentials = load("src/app/api/swatches/google-credentials.ts", { "server-only": {} });
 const configCodec = load("src/app/api/swatches/design/secret-config.ts");
 const loadDrive = (dependencies, testFetch) => load("src/app/api/swatches/design/drive-video.ts", {
@@ -1566,4 +1568,52 @@ test("photo SKU lookup reads only SKU and group and supports reordered columns w
   reordered = true;
   assert.equal(await sheets.catalogHasSku("S1"), false);
   assert.equal(await sheets.catalogHasSku("S2"), true);
+});
+
+test("temporary 58-inch T1–T22 hold excludes only exact catalog rows and blocks stale-cart inquiry", async () => {
+  const { routes, market, writes, emails } = setup();
+  const held = Array.from({ length: 22 }, (_, i) => "T" + (i + 1));
+  for (const [i, sku] of held.entries()) {
+    market.products.push([sku, "Held fixture", "Gray", 4200, "C100%", [58, '58"', "58 inch", "58인치", "58.0″"][i % 5], "Held fabric"]);
+    market.stock.push([sku, 100, "보유중"]);
+  }
+  market.products.push(["T23", "Other fixture", "Navy", 4200, "C100%", 58, "Retained fabric"], ["S1", "Other fixture", "Navy", 4200, "C100%", 58, "Retained fabric"]);
+  assert.equal(visibilityHold.isHeldSwatchRow("T22", "57/58"), false);
+  assert.equal(visibilityHold.isHeldSwatchRow("T22", "44"), false);
+  assert.equal(visibilityHold.isHeldSwatchRow("T22", "580"), false);
+  const entered = await routes.access.POST(request({ code: "0358" }));
+  const token = entered.cookies.get("yj_swatches");
+  const reply = await routes.catalog.GET(request(undefined, token));
+  assert.equal(reply.status, 200);
+  const visible = new Set(reply.body.patterns.flatMap(p => p.variants.map(v => v.sku)));
+  assert.equal(held.filter(sku => visible.has(sku)).length, 0);
+  assert.equal(visible.has("T23") && visible.has("S1"), true);
+  assert.equal(reply.body.patterns.some(p => p.name === "Held fixture"), false);
+  const denied = await routes.inquiry.POST(request({ items: [{ id: "T22:100:1", price: 4200 }] }, token));
+  assert.equal(denied.status, 409);
+  assert.equal(writes.length, 1); // the permitted login, not the removed SKU
+  assert.deepEqual(emails, []);
+});
+
+test("held swatches are inaccessible by old buyer media URLs, unaffected media remain accessible", async () => {
+  const paths = ["photo", "poster", "video", "thumbnail", "reverse"];
+  const called = [];
+  const media = () => { called.push(1); return new Response("fixture"); };
+  const fail = status => new Response(null, { status });
+  const deps = {
+    "../active-session": { hasActiveSession: async () => true },
+    "../session": { json: (_body, status) => fail(status) },
+    "../design/photos": { swatchPhotoResponse: media },
+    "../design/drive-posters": { drivePoster: media, posterFailure: fail },
+    "../design/media": { approvedMedia: media },
+    "../design/drive-list-thumbnails": { driveListThumbnail: media, thumbnailFailure: fail },
+    "../design/reverse-textures": { readReverseTexture: media },
+  };
+  for (const path of paths) {
+    const { GET } = load(`src/app/api/swatches/${path}/route.ts`, deps);
+    const req = sku => ({ nextUrl: new URL("https://test.invalid/?sku=" + sku), headers: new Headers() });
+    for (const sku of ["T1", "T22"]) assert.equal((await GET(req(sku))).status, 404);
+    assert.equal((await GET(req("T23"))).status, 200);
+  }
+  assert.equal(called.length, paths.length);
 });

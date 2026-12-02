@@ -1,3 +1,4 @@
+import { isHeldSwatchSku } from "../visibility-hold";
 import { driveListThumbnail } from "../design/drive-list-thumbnails";
 import { swatchPhotoResponse } from "../design/photos";
 
@@ -5,6 +6,7 @@ import { swatchPhotoResponse } from "../design/photos";
 export function coverResponse(src: string) {
   const url = new URL(src, "http://localhost");
   const sku = url.searchParams.get("sku");
+  if (isHeldSwatchSku(sku)) return Promise.resolve(new Response(null, { status: 404 }));
   return url.pathname === "/api/swatches/thumbnail"
     ? driveListThumbnail(sku) : swatchPhotoResponse(sku);
 }

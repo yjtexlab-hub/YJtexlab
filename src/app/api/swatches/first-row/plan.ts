@@ -1,3 +1,4 @@
+import { isHeldSwatchSku } from "../visibility-hold";
 import { listThumbnailUrl } from "../design/drive-list-thumbnails";
 import { hasApprovedMediaForSku, validApprovedSku } from "../design/media";
 import { photoStorageAvailable, swatchPhotoUrl } from "../design/photos";
@@ -19,7 +20,7 @@ export async function rowImages(query: URLSearchParams): Promise<string[]> {
   const count = width <= 460 ? 2 : width <= 700 ? 3 : width <= 900 ? 4 : desktop;
   return Array.from(welcomeRowCovers(order.map(name => {
     const span = sizes[name] ?? 1, sku = covers[name];
-    if (!validApprovedSku(sku) || !hasApprovedMediaForSku(sku)) return { span, image: null };
+    if (isHeldSwatchSku(sku) || !validApprovedSku(sku) || !hasApprovedMediaForSku(sku)) return { span, image: null };
     const original = swatchPhotoUrl(sku, false, 1);
     const thumbnail = listThumbnailUrl(sku, original);
     if (!thumbnail) return { span, image: original };
