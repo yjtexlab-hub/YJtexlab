@@ -393,18 +393,34 @@
   --layout-row-gap: 54px;
 }
 .pendingLabel {
+  position: relative;
   display: block;
   height: 6px;
   width: 32%;
   margin-block: 6px;
-  background: #ededed;
 }
 .mediaPlaceholder {
   position: absolute;
   inset: 0;
   display: block;
   pointer-events: none;
-  background: linear-gradient(115deg, #f0f0f0, #f7f7f7 58%, #f2f2f2);
+}
+.pendingLabel,
+.mediaPlaceholder {
+  overflow: hidden;
+  background: #e8e8e8;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pendingLabel::after,
+  .mediaPlaceholder::after {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(105deg, transparent 14%, rgb(255 255 255 / 92%) 50%, transparent 86%);
+    transform: translateX(100%);
+    animation-timing-function: linear;
+    /* Start with the leading edge visible even during a short load. */
+    animation-delay: -350ms;
+  }
 }
 
 .pendingFilm { min-width: 0; padding-top: 5px; }

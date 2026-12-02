@@ -140,7 +140,7 @@ function SpecimenPhoto({ photoError, variant, variants, hero, cycle, index, manu
   }, [canRender, canUseThumb]);
   const accent = loaded[shown];
   return <span ref={frame} className={styles.mainSpecimenPhoto} data-rendered-sku={shown} data-painted-sku={accent ? shown : undefined}>
-    {!accent && variant.image && !failed.includes(shown) && <MediaPlaceholder slot="card" />}
+    {canRender && !accent && variant.image && !failed.includes(shown) && <MediaPlaceholder slot="card" />}
     <span className={styles.unpaintedCover}>
       {failed.includes(shown) && <span className={styles.specimenPhotoError}>{photoError}</span>}
     </span>
